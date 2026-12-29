@@ -6,8 +6,8 @@ This is a first version. It was built and smoke-tested on Linux with Wine, **not
 so expect some things to need fixing.
 
 ## Run it
-1. Extract the whole zip to a folder you will keep.
-2. Double-click `GlassDock.exe`. No installer and no admin rights are needed.
+1. Build it (see **Build it yourself** below). The repository holds source code only.
+2. Put `GlassDock.exe` in a folder you will keep and double-click it. No installer and no admin rights are needed.
 3. The program is not code-signed, so Windows may warn you. Choose **More info > Run anyway**.
    If Smart App Control blocks it, do not turn off your protection just for this; tell me instead.
 
@@ -23,7 +23,7 @@ address bar). If a Windows feature crashed it, the next start skips that feature
 | Middle-click | Open a new window |
 | Right-click an icon | Pin, unpin, close |
 | Right-click the dock or Start | Glass style, taskbar options, start with Windows, quit |
-| Toggle-switch icon | Control panel |
+| Wi-Fi / sound / battery button | Control panel |
 | Clock | Windows notifications and calendar |
 
 ## Your Windows taskbar
@@ -59,5 +59,5 @@ With CMake and either Visual Studio (C++ workload) or MinGW-w64:
     cmake -S . -B build
     cmake --build build --config Release
 
-The included exe was built with MinGW-w64. The Visual Studio build has not been tried.
+The exe has so far been built only with MinGW-w64. The Visual Studio build has not been tried.
 With MinGW, add `-G "MinGW Makefiles"` to the first command.
