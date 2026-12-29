@@ -48,6 +48,12 @@ void DrawGlass(Surface& dst, const Backdrop& bg, POINT origin,
                float x, float y, float w, float h, float radius,
                float scale, bool liquid, bool light, bool shadow);
 
+// True when the glass over this area comes out dark, so text on it should be white.
+// wasDark adds some hysteresis so a busy background does not make it flicker.
+bool DarkBehind(const Backdrop& bg, POINT origin, float x, float y, float w, float h, bool lightTheme, bool wasDark);
+// Draws an icon; black one-colour logos are turned white on dark glass.
+void DrawIconOn(Gdiplus::Graphics& g, const std::shared_ptr<Gdiplus::Bitmap>& icon, const Gdiplus::RectF& to, bool dark);
+
 void RoundRectPath(Gdiplus::GraphicsPath& path, float x, float y, float w, float h, float r);
 void FillRound(Gdiplus::Graphics& g, const Gdiplus::Color& c, float x, float y, float w, float h, float r);
 void DrawLabel(Gdiplus::Graphics& g, const std::wstring& text, float x, float y, float w, float h,

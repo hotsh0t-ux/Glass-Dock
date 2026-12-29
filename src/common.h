@@ -35,6 +35,8 @@ struct Settings {
     bool liveGlass = true;     // sample the screen behind the dock
     bool hideTaskbar = true;   // false = only auto-hide
     int size = 75;             // dock size, percent
+    int icon = 100;            // app icon size within the dock, percent
+    int clear = 75;            // glass transparency, 0 = tinted .. 100 = clear
     bool reserve = false;      // keep maximised windows above the dock
 };
 extern Settings g_settings;

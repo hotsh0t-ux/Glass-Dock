@@ -1,63 +1,88 @@
 # GlassDock
 
-A floating, Mac-style glass dock and control panel for Windows 11, written in C++.
+A floating, Mac-style "glass" dock and control panel for Windows 11, written in C++ with the
+plain Win32 API.
 
-This is a first version. It was built and smoke-tested on Linux with Wine, **not on real Windows**,
-so expect some things to need fixing.
+## Download
 
-## Run it
-1. Build it (see **Build it yourself** below). The repository holds source code only.
-2. Put `GlassDock.exe` in a folder you will keep and double-click it. No installer and no admin rights are needed.
-3. The program is not code-signed, so Windows may warn you. Choose **More info > Run anyway**.
-   If Smart App Control blocks it, do not turn off your protection just for this; tell me instead.
+Get the latest version from the [Releases page](https://github.com/hotsh0t-ux/Glass-Dock/releases/latest).
 
-## If it closes or disappears
-Start it again, then send me `%APPDATA%\GlassDock\log.txt` (paste that path into File Explorer's
-address bar). If a Windows feature crashed it, the next start skips that feature. Deleting
-`settings.ini` in the same folder turns skipped features back on.
+| File | Use it when |
+|---|---|
+| `GlassDock-<version>-setup.exe` | You want it installed: Start menu entry, optional start with Windows, uninstaller |
+| `GlassDock-<version>-portable.zip` | You want to run it from any folder or a USB stick |
+
+Neither needs administrator rights. The files are not code-signed, so Windows SmartScreen may warn
+you: choose **More info > Run anyway** if you trust the download. If Smart App Control blocks it,
+do not turn your protection off just for this.
+
+**Portable:** extract the whole zip and run `GlassDock.exe`. While `portable.txt` sits beside it,
+settings, pins and the log are kept in the `data` folder there. **Start with Windows** still writes
+one entry to your user registry, so turn it off before you move or delete the folder.
+
+## Features
+
+- Floating dock with a refracting or frosted glass look and adjustable transparency
+- Pinned and running apps, with magnification, drag to reorder, and import of your taskbar pins
+- App tray icons behind an up arrow
+- Control panel: Wi-Fi, Bluetooth, Airplane mode, Do Not Disturb, Night Light, brightness, volume,
+  battery, and what is playing with cover art
+- Text and black logos turn white when what is behind the glass is dark
+- Hides for full-screen and maximised apps, and stays hidden in games
+- Adjustable dock and icon size
 
 ## Use it
+
 | Action | Result |
 |---|---|
 | Click an icon | Open, switch to, or minimise the app |
 | Middle-click | Open a new window |
+| Click and hold an icon, then drag | Move it. Dragging an open app among the pinned ones pins it |
 | Right-click an icon | Pin, unpin, close |
-| Right-click the dock or Start | Glass style, taskbar options, start with Windows, quit |
-| Wi-Fi / sound / battery button | Control panel |
+| Right-click the dock > Import pins | Copy the pins from the Windows taskbar (also done on first run) |
+| Right-click the dock or Start | Glass style, live background, size, transparency, start with Windows, quit |
+| Ctrl + scroll over the dock | Change the dock size |
+| Toggle-switch icon | Control panel |
 | Clock | Windows notifications and calendar |
 
-## Your Windows taskbar
-It is hidden while GlassDock runs, and comes back when you choose **Quit GlassDock**. If it was
-ended by force and the taskbar stays missing, run `GlassDock.exe --restore`.
+In the control panel, click a tile to switch it on or off and right-click it for the matching
+Windows settings page.
 
-## Control panel
-Click a tile to switch it on or off. Right-click it for the Windows settings page.
-Do Not Disturb, Night Light and Airplane mode use methods Microsoft does not document, so a
-Windows update could break them; the dock then opens Settings instead.
-
-## Full screen
-The dock hides for full-screen apps. Push the pointer to the bottom edge to bring it up.
-It stays hidden in games. Games are recognised by several clues, so tell me if one is missed.
-
-## Size and tray icons
-Hold Ctrl and scroll over the dock, or right-click it and choose **Dock size**.
-App tray icons are behind the up arrow in the dock. Click and right-click them as usual. An app that was already
-running may need restarting before its icon shows. Windows' own Wi-Fi, volume and battery icons
-are covered by the control panel instead.
+**Your Windows taskbar** is hidden while GlassDock runs and comes back when you choose
+**Quit GlassDock**. If the dock was ended by force and the taskbar stays missing, run
+`GlassDock.exe --restore`.
 
 ## Known limits
+
+- This is an early release, tried on very few PCs. The installer and portable mode have only been
+  tested in a simulator (Wine), not on real Windows.
 - Main screen only.
-- Audio output is changed in Windows Settings.
-- A tray app that was already running may only open on click, without its menu, until it is restarted.
-- A new Wi-Fi network (with a password) is handed to the Windows network pop-up.
+- Do Not Disturb, Night Light and Airplane mode use methods Microsoft does not document, so a
+  Windows update could break them.
+- With **Live background** on, the dock does not appear in screenshots or screen sharing.
+- A tray app that was already running may need restarting before its icon or menu works fully.
+- Audio output is changed in Windows Settings; new password-protected Wi-Fi networks are handed to
+  the Windows network pop-up.
 - Listing Wi-Fi networks needs location access turned on in Windows.
-- With live glass on, the dock does not appear in screenshots or screen sharing.
+- Bluetooth Low Energy-only devices may show just **On** instead of their name.
+
+## If something goes wrong
+
+Start GlassDock again and open an [issue](https://github.com/hotsh0t-ux/Glass-Dock/issues). The log is
+`%APPDATA%\GlassDock\log.txt` (portable: `data\log.txt`). It lists programs and folder paths on
+your PC, so read it before you share it. If a Windows feature crashed the dock, the next start
+skips that feature; deleting `settings.ini` in the same folder turns it back on.
 
 ## Build it yourself
+
 With CMake and either Visual Studio (C++ workload) or MinGW-w64:
 
     cmake -S . -B build
     cmake --build build --config Release
 
-The exe has so far been built only with MinGW-w64. The Visual Studio build has not been tried.
-With MinGW, add `-G "MinGW Makefiles"` to the first command.
+With MinGW, add `-G "MinGW Makefiles"` to the first command. Release files are built with
+MinGW-w64; the Visual Studio build has not been tried.
+
+The installer and portable zip are made on Linux with NSIS and the MinGW-w64 tools:
+
+    installer/build-release.sh 0.9.8 build/GlassDock.exe dist

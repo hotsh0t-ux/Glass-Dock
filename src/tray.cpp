@@ -192,6 +192,14 @@ std::shared_ptr<Bitmap> FromPng(const std::vector<BYTE>& bytes) {
     return result;
 }
 
+// NVIDIA's tray icons belong to background services; the thing to open is NVIDIA App.
+std::wstring NvidiaApp(const std::wstring& name) {
+    if (name != L"nvcontainer.exe" && name != L"nvdisplay.container.exe") return L"";
+    wchar_t path[MAX_PATH];
+    DWORD n = ExpandEnvironmentStringsW(L"%ProgramW6432%\\NVIDIA Corporation\\NVIDIA app\\CEF\\NVIDIA app.exe", path, MAX_PATH);
+    return n && n <= MAX_PATH && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES ? path : L"";
+}
+
 std::vector<TrayIcon> Recorded() {
     static std::vector<TrayIcon> cache;
     static ULONGLONG readAt = 0;
@@ -212,6 +220,8 @@ std::vector<TrayIcon> Recorded() {
         if (RegGetValueW(root, child, L"ExecutablePath", RRF_RT_REG_SZ, nullptr, raw, &bytes)) continue;
         std::wstring program = ExpandPath(raw), name = BaseName(program);
         if (name == L"explorer.exe" || name == L"glassdock.exe" || !running.count(name)) continue;
+        std::wstring app = NvidiaApp(name);
+        if (!app.empty()) { program = app; name = BaseName(app); }
         if (std::find(seen.begin(), seen.end(), name) != seen.end()) continue;
         TrayIcon t;
         t.id = std::wstring(L"rec:") + child;
@@ -220,6 +230,7 @@ std::vector<TrayIcon> Recorded() {
         if (RegGetValueW(root, child, L"InitialTooltip", RRF_RT_REG_SZ, nullptr, tip, &bytes) || !tip[0])
             t.tip = name.substr(0, name.rfind(L'.'));
         else t.tip = tip;
+        if (!app.empty()) t.tip = L"NVIDIA App";
         auto& image = images[t.id];
         DWORD size = 0;
         if (!image && !RegGetValueW(root, child, L"IconSnapshot", RRF_RT_REG_BINARY, nullptr, nullptr, &size) && size) {
@@ -279,6 +290,7 @@ void TrayOpen(const std::wstring& id) {
         } else {
             ShellExecuteW(nullptr, L"open", t.program.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         }
+        LogLine(L"Tray open: " + BaseName(t.program) + (search.found ? L" (switched to its window)" : L" (started)"));
         return;
     }
 }

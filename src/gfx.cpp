@@ -1,4 +1,5 @@
 #include "gfx.h"
+#include <map>
 
 using namespace Gdiplus;
 
@@ -146,7 +147,8 @@ void DrawGlass(Surface& dst, const Backdrop& bg, POINT origin,
     const int y1 = std::min(dst.Height() - (shadow ? 2 : 0), static_cast<int>(y + h + shadowSize + 2));
 
     const float bezel = 22 * scale, strength = 20 * scale;
-    const float tint = light ? 0.42f : 0.34f;
+    // 50% transparency is the original look; 100% removes the tint altogether.
+    const float tint = std::min(0.85f, (light ? 0.42f : 0.34f) * (100 - g_settings.clear) / 50.f);
     const float tr = light ? 250.f : 28.f, tg = light ? 250.f : 30.f, tb = light ? 255.f : 40.f;
 
     for (int py = y0; py < y1; ++py) {
@@ -225,6 +227,60 @@ void DrawGlass(Surface& dst, const Backdrop& bg, POINT origin,
                       static_cast<uint32_t>(b * cover);
         }
     }
+}
+
+// ---- Contrast --------------------------------------------------------------
+
+bool DarkBehind(const Backdrop& bg, POINT origin, float x, float y, float w, float h, bool lightTheme, bool wasDark) {
+    float sum = 0;
+    for (int j = 0; j < 5; ++j)
+        for (int i = 0; i < 9; ++i) {
+            uint32_t c = bg.Sample(origin.x + static_cast<int>(x + w * (i + 0.5f) / 9),
+                                   origin.y + static_cast<int>(y + h * (j + 0.5f) / 5));
+            sum += 0.299f * ((c >> 16) & 255) + 0.587f * ((c >> 8) & 255) + 0.114f * (c & 255);
+        }
+    const float tint = std::min(0.85f, (lightTheme ? 0.42f : 0.34f) * (100 - g_settings.clear) / 50.f);
+    const float seen = sum / 45 * (1 - tint) + (lightTheme ? 250.f : 30.f) * tint;
+    return seen < (wasDark ? 145.f : 125.f);
+}
+
+namespace {
+bool IsBlackLogo(Bitmap& icon) {
+    BitmapData data{};
+    Rect all(0, 0, icon.GetWidth(), icon.GetHeight());
+    if (icon.LockBits(&all, ImageLockModeRead, PixelFormat32bppARGB, &data) != Ok) return false;
+    int opaque = 0, black = 0;
+    for (int y = 0; y < all.Height; ++y) {
+        const uint32_t* row = reinterpret_cast<const uint32_t*>(static_cast<const BYTE*>(data.Scan0) +
+                                                               static_cast<ptrdiff_t>(y) * data.Stride);
+        for (int x = 0; x < all.Width; ++x) {
+            uint32_t c = row[x];
+            if ((c >> 24) < 160) continue;
+            int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+            int high = std::max({r, g, b}), low = std::min({r, g, b});
+            ++opaque;
+            if (high < 80 && high - low < 30) ++black;
+        }
+    }
+    icon.UnlockBits(&data);
+    // Mostly black, and a shape on transparency rather than a solid tile.
+    return opaque > 0 && black > opaque * 0.85f && opaque < all.Width * all.Height * 0.7f;
+}
+}  // namespace
+
+void DrawIconOn(Graphics& g, const std::shared_ptr<Bitmap>& icon, const RectF& to, bool dark) {
+    static std::map<Bitmap*, std::pair<std::weak_ptr<Bitmap>, bool>> known;
+    auto& entry = known[icon.get()];
+    if (entry.first.lock() != icon) entry = {icon, IsBlackLogo(*icon)};
+    if (!dark || !entry.second) {
+        g.DrawImage(icon.get(), to);
+        return;
+    }
+    ColorMatrix white = {{{0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 1, 0}, {0.96f, 0.96f, 0.96f, 0, 1}}};
+    ImageAttributes attributes;
+    attributes.SetColorMatrix(&white);
+    g.DrawImage(icon.get(), to, 0, 0, static_cast<REAL>(icon->GetWidth()), static_cast<REAL>(icon->GetHeight()),
+                UnitPixel, &attributes);
 }
 
 // ---- Drawing helpers -------------------------------------------------------

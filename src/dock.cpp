@@ -3,6 +3,7 @@
 #include "system.h"
 #include "tray.h"
 #include "ui.h"
+#include "input.h"
 #include "anim.h"
 
 using namespace Gdiplus;
@@ -17,6 +18,7 @@ struct Item {
     float base = 0;           // resting width
     float x = 0, w = 0;       // current position inside the window
     float zoom = 1;
+    bool dark = false;        // what is behind it is dark, so draw it in white
 };
 
 constexpr UINT_PTR kFrameTimer = 1, kRefreshTimer = 2, kEdgeTimer = 3, kScreenTimer = 4;
@@ -35,6 +37,9 @@ float g_hover = 0;            // 0..1 magnification strength
 float g_mouseX = -1000;
 bool g_inside = false;
 int g_hoverItem = -1;
+std::wstring g_pressKey;       // app icon the left button went down on
+float g_pressX = 0, g_pressY = 0;
+bool g_dragging = false;       // that icon is being moved
 bool g_dirty = true;
 bool g_fullscreen = false;
 bool g_game = false;        // full-screen app is a game: never reveal
@@ -52,7 +57,13 @@ float S(float v) { return v * g_scale; }
 
 bool Live() { return g_settings.liveGlass && g_affinityOk && !g_captureSeesDock; }
 
-constexpr float kStatus = 96, kTray = 26, kIcon = 48, kGap = 8, kPad = 12, kDockH = 70, kBottom = 10, kHead = 66, kZoom = 0.55f;
+constexpr float kStatus = 96, kTray = 26, kGap = 8, kPad = 12, kBottom = 10, kZoom = 0.55f;
+
+// The icon size is adjustable, so the dock's height and headroom follow it.
+float IconDp() { return 48 * g_settings.icon / 100.f; }
+float DockH() { return std::max(IconDp() + 22, 56.f); }
+float HeadDp() { return 66 + std::max(0.f, IconDp() - 48) * kZoom; }
+float Spread() { return std::max(1.f, IconDp() / 48); }
 
 void SetFrameRate(UINT ms) {
     if (ms == g_frameInterval) return;
@@ -62,9 +73,9 @@ void SetFrameRate(UINT ms) {
 
 void BuildItems() {
     // Shrink everything when many open apps would not fit across the screen.
-    float needed = 2 * kPad + kStatus + 2 * (kIcon + kGap) + 3 * (9 + kGap) + 86 + 220;
+    float needed = 2 * kPad + kStatus + 2 * (IconDp() + kGap) + 3 * (9 + kGap) + 86 + 220;
     g_trayIcons = TrayIcons();
-    needed += g_apps.Apps().size() * (kIcon + kGap) + kTray + kGap;
+    needed += g_apps.Apps().size() * (IconDp() + kGap) + kTray + kGap;
     float wanted = g_dpiScale * g_settings.size / 100.f;
     g_scale = std::min(wanted, GetSystemMetrics(SM_CXSCREEN) / needed);
 
@@ -75,15 +86,15 @@ void BuildItems() {
         it.base = S(base);
         it.key = key;
         for (const auto& old : g_items)
-            if (old.kind == k && old.key == key) it.zoom = old.zoom;
+            if (old.kind == k && old.key == key) { it.zoom = old.zoom; it.dark = old.dark; }
         items.push_back(it);
     };
-    add(Kind::Start, kIcon);
+    add(Kind::Start, IconDp());
     add(Kind::Separator, 9);
     bool separated = false;
     for (const auto& a : g_apps.Apps()) {
         if (!a.pinned && !separated) { add(Kind::Separator, 9); separated = true; }
-        add(Kind::App, kIcon, a.key);
+        add(Kind::App, IconDp(), a.key);
     }
     add(Kind::Separator, 9);
     if (!g_trayIcons.empty()) add(Kind::TrayArrow, kTray);
@@ -102,8 +113,8 @@ float RestWidth() {
 
 void PlaceWindow() {
     int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
-    g_winW = static_cast<int>(RestWidth() + S(220));
-    g_winH = static_cast<int>(S(kHead + kDockH + kBottom));
+    g_winW = static_cast<int>(RestWidth() + S(220) * Spread());
+    g_winH = static_cast<int>(S(HeadDp() + DockH() + kBottom));
     g_winX = (sw - g_winW) / 2;
     g_winY = sh - g_winH;
     g_canvas.Resize(g_winW, g_winH);
@@ -127,7 +138,7 @@ void Layout() {
 // Moves zoom factors towards their targets. Returns true while still moving.
 bool Animate() {
     bool moving = false;
-    float target = g_inside ? 1.f : 0.f;
+    float target = g_inside && !g_dragging ? 1.f : 0.f;  // no magnifying while moving an icon
     g_hover += (target - g_hover) * 0.3f;
     if (std::fabs(target - g_hover) < 0.01f) g_hover = target;
     else moving = true;
@@ -139,7 +150,7 @@ bool Animate() {
         x += it.base + S(kGap);
         float want = 1;
         if (it.kind == Kind::Start || it.kind == Kind::App) {
-            float d = std::fabs(g_mouseX - centre) / S(130);
+            float d = std::fabs(g_mouseX - centre) / (S(130) * Spread());
             if (d < 1) {
                 float c = std::cos(d * 1.5708f);
                 want = 1 + kZoom * c * c * g_hover;
@@ -168,15 +179,14 @@ std::wstring ClockText() {
 
 void Draw() {
     const bool light = SystemUsesLightTheme();
-    const Color ink = light ? Color(235, 25, 25, 30) : Color(240, 255, 255, 255);
     Layout();
     g_canvas.Clear();
 
     float left = g_items.empty() ? 0 : g_items.front().x - S(kPad);
     float right = g_items.empty() ? 0 : g_items.back().x + g_items.back().w + S(kPad);
-    float top = static_cast<float>(g_winH) - S(kDockH + kBottom);
+    float top = static_cast<float>(g_winH) - S(DockH() + kBottom);
     POINT origin{g_winX, g_winY};
-    DrawGlass(g_canvas, g_backdrop, origin, left, top, right - left, S(kDockH), S(24), g_scale,
+    DrawGlass(g_canvas, g_backdrop, origin, left, top, right - left, S(DockH()), S(24), g_scale,
               g_settings.liquid, light, true);
 
     Graphics g(g_canvas.Image());
@@ -185,19 +195,36 @@ void Draw() {
     g.SetPixelOffsetMode(PixelOffsetModeHalf);
     g.SetTextRenderingHint(TextRenderingHintAntiAlias);
 
-    const float baseline = top + S(10) + S(kIcon);
+    const float baseline = top + S((DockH() - IconDp()) / 2 - 1) + S(IconDp());
+    const float middle = S((DockH() - 70) / 2);  // clock and status were drawn for a 70 dp dock
+    // The icon being dragged is drawn last, so it passes over the others.
+    std::vector<size_t> order;
+    int dragged = -1;
     for (size_t i = 0; i < g_items.size(); ++i) {
-        const Item& it = g_items[i];
-        float size = it.w, y = baseline - size;
+        if (g_dragging && g_items[i].kind == Kind::App && g_items[i].key == g_pressKey) dragged = static_cast<int>(i);
+        else order.push_back(i);
+    }
+    if (dragged >= 0) order.push_back(dragged);
+    for (size_t i : order) {
+        Item it = g_items[i];
+        float size = it.w;
+        if (static_cast<int>(i) == dragged) {
+            it.x = std::clamp(g_mouseX - size / 2, left, std::max(left, right - size));
+        }
+        float y = baseline - size - (static_cast<int>(i) == dragged ? S(6) : 0);
+        // Black or white is chosen from what is behind each item, not from the Windows theme.
+        it.dark = DarkBehind(g_backdrop, origin, it.x, top, std::max(it.w, S(20)), S(DockH()), light, it.dark);
+        g_items[i].dark = it.dark;
+        const Color ink = it.dark ? Color(245, 255, 255, 255) : Color(235, 25, 25, 30);
         if (it.kind == Kind::Separator) {
-            Pen pen(light ? Color(60, 0, 0, 0) : Color(70, 255, 255, 255), S(1));
+            Pen pen(it.dark ? Color(80, 255, 255, 255) : Color(60, 0, 0, 0), S(1));
             float cx = it.x + it.w / 2;
-            g.DrawLine(&pen, cx, top + S(16), cx, top + S(kDockH - 16));
+            g.DrawLine(&pen, cx, top + S(16), cx, top + S(DockH() - 16));
         } else if (it.kind == Kind::TrayArrow) {
             Pen pen(ink, S(2.2f));
             pen.SetStartCap(LineCapRound);
             pen.SetEndCap(LineCapRound);
-            float cx = it.x + it.w / 2, cy = top + S(kDockH) / 2;
+            float cx = it.x + it.w / 2, cy = top + S(DockH()) / 2;
             PointF up[3] = {PointF(cx - S(7), cy + S(3.5f)), PointF(cx, cy - S(3.5f)), PointF(cx + S(7), cy + S(3.5f))};
             g.DrawLines(&pen, up, 3);
         } else if (it.kind == Kind::Start) {
@@ -216,25 +243,25 @@ void Draw() {
                 if (t < 1.5f) lift = std::fabs(std::sin(t * 6.2832f)) * S(16) * (1 - t / 1.5f);
                 else g_bounceKey.clear();
             }
-            if (a->icon) g.DrawImage(a->icon.get(), RectF(it.x, y - lift, size, size));
+            if (a->icon) DrawIconOn(g, a->icon, RectF(it.x, y - lift, size, size), it.dark);
             else FillRound(g, Color(200, 130, 130, 140), it.x, y - lift, size, size, size * .22f);
             if (!a->windows.empty()) {
                 SolidBrush dot(ink);
                 g.FillEllipse(&dot, it.x + size / 2 - S(2), baseline + S(4), S(4), S(4));
             }
         } else if (it.kind == Kind::Control) {
-            FillRound(g, light ? Color(45, 0, 0, 0) : Color(36, 255, 255, 255), it.x, top + S(14), it.w, S(kDockH - 28), S(13));
-            DrawStatus(g, it.x, top + S(14), it.w, S(kDockH - 28), g_scale, ink);
+            FillRound(g, it.dark ? Color(45, 255, 255, 255) : Color(45, 0, 0, 0), it.x, top + middle + S(14), it.w, S(42), S(13));
+            DrawStatus(g, it.x, top + middle + S(14), it.w, S(42), g_scale, ink);
         } else if (it.kind == Kind::Clock) {
             size_t split = g_clockText.find(L'\n');
-            DrawLabel(g, g_clockText.substr(0, split), it.x, top + S(15), it.w, S(22), S(16), ink, true, StringAlignmentCenter);
+            DrawLabel(g, g_clockText.substr(0, split), it.x, top + middle + S(15), it.w, S(22), S(16), ink, true, StringAlignmentCenter);
             if (split != std::wstring::npos)
-                DrawLabel(g, g_clockText.substr(split + 1), it.x, top + S(37), it.w, S(18), S(11), ink, false, StringAlignmentCenter);
+                DrawLabel(g, g_clockText.substr(split + 1), it.x, top + middle + S(37), it.w, S(18), S(11), ink, false, StringAlignmentCenter);
         }
     }
 
     // Name bubble over the hovered icon.
-    if (g_inside && g_hoverItem >= 0 && g_hoverItem < static_cast<int>(g_items.size()) && g_items[g_hoverItem].kind != Kind::Control) {
+    if (g_inside && !g_dragging && g_hoverItem >= 0 && g_hoverItem < static_cast<int>(g_items.size()) && g_items[g_hoverItem].kind != Kind::Control) {
         const Item& it = g_items[g_hoverItem];
         std::wstring name;
         if (it.kind == Kind::Start) name = L"Start";
@@ -251,16 +278,18 @@ void Draw() {
     }
 
     float v = g_slide.Value();
-    Present(g_dock, g_canvas, g_winX, g_winY + static_cast<int>((1 - v) * S(kDockH + kBottom)),
+    Present(g_dock, g_canvas, g_winX, g_winY + static_cast<int>((1 - v) * S(DockH() + kBottom)),
             static_cast<BYTE>(std::min(1.f, v * 1.6f) * 255));
     g_dirty = false;
 }
 
 bool UpdateBackdrop() {
     int pad = static_cast<int>(S(28));
-    RECT rc{g_winX - pad, g_winY + static_cast<int>(S(kHead)) - pad, g_winX + g_winW + pad,
+    RECT rc{g_winX - pad, g_winY + static_cast<int>(S(HeadDp())) - pad, g_winX + g_winW + pad,
             g_winY + g_winH + pad};
-    int blur = static_cast<int>(S(g_settings.liquid ? 3.f : 14.f));
+    // Clearer glass is also sharper.
+    float soften = std::min(1.f, (100 - g_settings.clear) / 50.f);
+    int blur = static_cast<int>(S(g_settings.liquid ? 3.f : 14.f) * soften + 0.5f);
     return g_backdrop.Update(rc, Live(), blur);
 }
 
@@ -331,9 +360,9 @@ void RegisterAppBar(bool on) {
     if (!g_appbar || !g_settings.reserve) return;  // still registered for full-screen notices
     int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
     abd.uEdge = ABE_BOTTOM;
-    abd.rc = RECT{0, sh - static_cast<int>(S(kDockH + kBottom + 4)), sw, sh};
+    abd.rc = RECT{0, sh - static_cast<int>(S(DockH() + kBottom + 4)), sw, sh};
     SHAppBarMessage(ABM_QUERYPOS, &abd);
-    abd.rc.top = abd.rc.bottom - static_cast<int>(S(kDockH + kBottom + 4));
+    abd.rc.top = abd.rc.bottom - static_cast<int>(S(DockH() + kBottom + 4));
     SHAppBarMessage(ABM_SETPOS, &abd);
 }
 
@@ -374,10 +403,12 @@ bool FullscreenAppActive() {
     for (const wchar_t* shell : {L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Windows.UI.Core.CoreWindow",
                                  L"XamlExplorerHostIslandWindow", L"MultitaskingViewFrame", L"ForegroundStaging"})
         if (!wcscmp(cls, shell)) return false;
-    LONG style = GetWindowLongW(fg, GWL_STYLE);
-    if (IsZoomed(fg) && ((style & WS_CAPTION) == WS_CAPTION || (style & WS_THICKFRAME))) return false;
-    // Judge by the drawing area: a maximised window's frame reaches past the screen edges,
-    // but the area inside it stops above the dock.
+    // Judge by the drawing area, as a maximised window's frame reaches past the screen edges.
+    // With "Keep windows above the dock" off, a maximised window fills the screen and counts too.
+    // Also apps with an ordinary title bar, whose drawing area starts below it.
+    if (!g_settings.reserve && IsZoomed(fg) &&
+        MonitorFromWindow(fg, MONITOR_DEFAULTTONULL) == MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY))
+        return true;
     RECT client{};
     GetClientRect(fg, &client);
     MapWindowPoints(fg, nullptr, reinterpret_cast<POINT*>(&client), 2);
@@ -454,6 +485,7 @@ void SetDockVisible(bool visible) {
 
 // Runs while a full-screen app is in front: reveal at the bottom edge, unless it is a game.
 void WatchEdge() {
+    if (g_dragging) return;
     HWND fg = GetForegroundWindow();
     DWORD pid = 0;
     GetWindowThreadProcessId(fg, &pid);
@@ -462,7 +494,7 @@ void WatchEdge() {
     POINT p;
     if (!GetCursorPos(&p)) return;
     int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
-    bool overDock = p.x >= g_winX && p.x < g_winX + g_winW && p.y >= g_winY + static_cast<int>(S(kHead - 30));
+    bool overDock = p.x >= g_winX && p.x < g_winX + g_winW && p.y >= g_winY + static_cast<int>(S(HeadDp() - 30));
     if (!g_revealed) {
         CURSORINFO cursor{sizeof(cursor)};
         bool pointer = GetCursorInfo(&cursor) && (cursor.flags & CURSOR_SHOWING);
@@ -548,12 +580,12 @@ void Rebuild() {
 }
 
 int HitTest(float x, float y) {
-    float top = g_winH - S(kDockH + kBottom);
+    float top = g_winH - S(DockH() + kBottom);
     for (size_t i = 0; i < g_items.size(); ++i) {
         const Item& it = g_items[i];
         if (it.kind == Kind::Separator) continue;
-        float itemTop = std::min(top, top + S(10) + S(kIcon) - it.w);
-        if (x >= it.x - S(kGap) / 2 && x < it.x + it.w + S(kGap) / 2 && y >= itemTop && y < top + S(kDockH))
+        float itemTop = std::min(top, top + S((DockH() - IconDp()) / 2 - 1) + S(IconDp()) - it.w);
+        if (x >= it.x - S(kGap) / 2 && x < it.x + it.w + S(kGap) / 2 && y >= itemTop && y < top + S(DockH()))
             return static_cast<int>(i);
     }
     return -1;
@@ -580,16 +612,35 @@ void SetStartWithWindows(bool on) {
     RegCloseKey(key);
 }
 
-enum Command { cmdNew = 1, cmdPin, cmdClose, cmdLiquid, cmdFrosted, cmdLive, cmdHide, cmdStartup, cmdTaskMgr, cmdQuit, cmdReserve, cmdSize = 100 };
+enum Command { cmdNew = 1, cmdPin, cmdClose, cmdLiquid, cmdFrosted, cmdLive, cmdHide, cmdStartup, cmdTaskMgr, cmdQuit, cmdReserve, cmdImport,
+               cmdAskClear, cmdAskSize, cmdAskIcon, cmdClear = 1000, cmdSize = 2000, cmdIcon = 3000 };
 
 void SetSize(int percent) {
-    percent = std::clamp(percent, 50, 130);
+    percent = std::clamp(percent, 40, 200);
     if (percent == g_settings.size) return;
     g_settings.size = percent;
     SaveSettings();
     PanelHide();
     Rebuild();
     RegisterAppBar(true);
+}
+
+void SetIconSize(int percent) {
+    g_settings.icon = std::clamp(percent, 50, 180);
+    SaveSettings();
+    PanelHide();
+    Rebuild();
+    RegisterAppBar(true);
+}
+
+void SetClear(int percent) {
+    g_settings.clear = std::clamp(percent, 0, 100);
+    SaveSettings();
+    g_backdrop.Invalidate();
+    PanelHide();
+    FlyoutHide();
+    PanelAppearanceChanged();
+    Wake();
 }
 
 void ShowMenu(int index) {
@@ -610,10 +661,23 @@ void ShowMenu(int index) {
         AppendMenuW(menu, check(!g_settings.liquid), cmdFrosted, L"Frosted blur");
         AppendMenuW(menu, check(g_settings.liveGlass), cmdLive, L"Live background (hides dock from screenshots)");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        HMENU sizes = CreatePopupMenu();
-        for (int p : {50, 60, 75, 90, 100, 115})
-            AppendMenuW(sizes, check(g_settings.size == p), cmdSize + p, (std::to_wstring(p) + L"%").c_str());
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sizes), L"Dock size (or Ctrl + scroll)");
+        // Each list ends with "Custom", which shows the current value when it is not a preset.
+        auto values = [&](const wchar_t* title, std::initializer_list<int> presets, int current, int base, int ask) {
+            HMENU sub = CreatePopupMenu();
+            bool preset = false;
+            for (int p : presets) {
+                preset = preset || p == current;
+                AppendMenuW(sub, check(current == p), base + p, (std::to_wstring(p) + L"%").c_str());
+            }
+            std::wstring custom = L"Custom...";
+            if (!preset) custom += L"  (" + std::to_wstring(current) + L"%)";
+            AppendMenuW(sub, check(!preset), ask, custom.c_str());
+            AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), title);
+        };
+        values(L"Glass transparency", {25, 50, 75, 90}, g_settings.clear, cmdClear, cmdAskClear);
+        values(L"Dock size (or Ctrl + scroll)", {50, 60, 75, 90, 100, 115}, g_settings.size, cmdSize, cmdAskSize);
+        values(L"Icon size", {75, 100, 125, 150}, g_settings.icon, cmdIcon, cmdAskIcon);
+        AppendMenuW(menu, MF_STRING, cmdImport, L"Import pins from Windows taskbar");
         AppendMenuW(menu, check(g_settings.reserve), cmdReserve, L"Keep windows above the dock");
         AppendMenuW(menu, check(g_settings.hideTaskbar), cmdHide, L"Hide Windows taskbar completely");
         AppendMenuW(menu, check(StartsWithWindows()), cmdStartup, L"Start with Windows");
@@ -627,16 +691,35 @@ void ShowMenu(int index) {
     SetForegroundWindow(g_dock);
     int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, p.x, p.y, 0, g_dock, nullptr);
     DestroyMenu(menu);
-    if (previous) SetForegroundWindow(previous);
+    const bool asking = cmd == cmdAskClear || cmd == cmdAskSize || cmd == cmdAskIcon;
+    if (previous && !asking) SetForegroundWindow(previous);
 
-    if (cmd >= cmdSize) SetSize(cmd - cmdSize);
+    if (cmd >= cmdIcon) SetIconSize(cmd - cmdIcon);
+    else if (cmd >= cmdSize) SetSize(cmd - cmdSize);
+    else if (cmd >= cmdClear) SetClear(cmd - cmdClear);
     switch (cmd) {
+        case cmdAskClear: {
+            int v = g_settings.clear;
+            if (AskNumber(g_dock, L"Glass transparency", L"Transparency %", 0, 100, v)) SetClear(v);
+            break;
+        }
+        case cmdAskSize: {
+            int v = g_settings.size;
+            if (AskNumber(g_dock, L"Dock size", L"Dock size %", 40, 200, v)) SetSize(v);
+            break;
+        }
+        case cmdAskIcon: {
+            int v = g_settings.icon;
+            if (AskNumber(g_dock, L"Icon size", L"Icon size %", 50, 180, v)) SetIconSize(v);
+            break;
+        }
         case cmdReserve:
             g_settings.reserve = !g_settings.reserve;
             SaveSettings();
             RegisterAppBar(false);
             RegisterAppBar(true);
             break;
+        case cmdImport: if (g_apps.ImportTaskbar()) Rebuild(); break;
         case cmdNew: g_apps.Launch(key); break;
         case cmdPin: g_apps.TogglePin(key); Rebuild(); break;
         case cmdClose: g_apps.CloseAll(key); break;
@@ -666,7 +749,7 @@ void Click(int index) {
     }
     if (it.kind == Kind::TrayArrow) {
         FlyoutToggle(g_winX + static_cast<int>(it.x + it.w / 2),
-                     g_winY + g_winH - static_cast<int>(S(kDockH + kBottom + 10)), g_dpiScale);
+                     g_winY + g_winH - static_cast<int>(S(DockH() + kBottom + 10)), g_dpiScale);
         Wake();
         return;
     }
@@ -683,7 +766,7 @@ void Click(int index) {
         }
         case Kind::Control:
             PanelToggle(g_winX + static_cast<int>(it.x + it.w / 2 + 170 * g_dpiScale),
-                        g_winY + g_winH - static_cast<int>(S(kDockH + kBottom + 12)), g_dpiScale);
+                        g_winY + g_winH - static_cast<int>(S(DockH() + kBottom + 12)), g_dpiScale);
             break;
         case Kind::Clock: {
             // Win+N opens the Windows notification centre and calendar.
@@ -697,6 +780,34 @@ void Click(int index) {
         }
         default: break;
     }
+    Wake();
+}
+
+// While an icon is dragged: move it into whichever app's place the pointer is over.
+void DragTo(float x) {
+    float left = (g_winW - RestWidth()) / 2 + S(kPad);
+    int from = -1, over = -1;
+    for (size_t i = 0; i < g_items.size(); ++i) {
+        const Item& it = g_items[i];
+        if (it.kind == Kind::App) {
+            if (it.key == g_pressKey) from = static_cast<int>(i);
+            if (x >= left && x < left + it.base) over = static_cast<int>(i);
+        }
+        left += it.base + S(kGap);
+    }
+    if (from < 0 || over < 0 || from == over) return;
+    const std::wstring target = g_items[over].key;
+    g_apps.Move(g_pressKey, target, over > from);
+    BuildItems();
+    PlaceWindow();
+}
+
+void EndDrag() {
+    g_dragging = false;
+    g_pressKey.clear();
+    POINT p;
+    GetCursorPos(&p);
+    if (WindowFromPoint(p) != g_dock) { g_inside = false; g_hoverItem = -1; }
     Wake();
 }
 
@@ -743,17 +854,42 @@ LRESULT CALLBACK DockProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_inside = true;
             }
             g_mouseX = x;
+            if (!g_pressKey.empty() && !g_dragging &&
+                (std::fabs(x - g_pressX) > S(6) || std::fabs(y - g_pressY) > S(10))) {
+                g_dragging = true;
+                PanelHide();
+                FlyoutHide();
+            }
+            if (g_dragging) { DragTo(x); g_dirty = true; }
             g_hoverItem = HitTest(x, y);
             Wake();
             return 0;
         }
         case WM_MOUSELEAVE:
+            if (g_dragging) return 0;
             g_inside = false;
             g_hoverItem = -1;
             Wake();
             return 0;
-        case WM_LBUTTONUP:
-            Click(HitTest(static_cast<float>(GET_X_LPARAM(lp)), static_cast<float>(GET_Y_LPARAM(lp))));
+        case WM_LBUTTONDOWN: {
+            float x = static_cast<float>(GET_X_LPARAM(lp)), y = static_cast<float>(GET_Y_LPARAM(lp));
+            int i = HitTest(x, y);
+            if (i >= 0 && g_items[i].kind == Kind::App) {
+                g_pressKey = g_items[i].key;
+                g_pressX = x;
+                g_pressY = y;
+                SetCapture(hwnd);
+            }
+            return 0;
+        }
+        case WM_LBUTTONUP: {
+            const bool wasDrag = g_dragging;
+            if (GetCapture() == hwnd) ReleaseCapture();  // ends the drag
+            if (!wasDrag) Click(HitTest(static_cast<float>(GET_X_LPARAM(lp)), static_cast<float>(GET_Y_LPARAM(lp))));
+            return 0;
+        }
+        case WM_CAPTURECHANGED:
+            EndDrag();
             return 0;
         case WM_MBUTTONUP: {
             int i = HitTest(static_cast<float>(GET_X_LPARAM(lp)), static_cast<float>(GET_Y_LPARAM(lp)));
@@ -815,6 +951,9 @@ HWND CreateDock() {
     if (!g_dock) return nullptr;
     g_dpiScale = g_scale = DpiScaleFor(g_dock);
     g_apps.LoadPins();
+    const std::wstring ini = DataDir() + L"\\settings.ini";
+    if (!GetPrivateProfileIntW(L"GlassDock", L"imported", 0, ini.c_str()) && g_apps.ImportTaskbar())
+        WritePrivateProfileStringW(L"GlassDock", L"imported", L"1", ini.c_str());
     g_clockText = ClockText();
     Rebuild();
     ApplyCaptureMode();

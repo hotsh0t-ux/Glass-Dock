@@ -16,7 +16,7 @@ enum class Hit {
 struct Zone { RectF r; Hit hit; int index; };
 
 constexpr UINT_PTR kTimer = 1, kMotionTimer = 2;
-constexpr float kW = 340, kMainH = 454, kListRow = 38;
+constexpr float kW = 340, kMainH = 492, kListRow = 38;
 
 HWND g_panel = nullptr;
 Surface g_canvas;
@@ -36,9 +36,10 @@ float S(float v) { return v * g_scale; }
 bool Live() { return g_settings.liveGlass && g_affinityOk && !g_captureSeesDock; }
 
 struct Theme { Color ink, dim, tile, off, track; };
+bool g_darkBehind = false;
 Theme Colors() {
-    if (SystemUsesLightTheme())
-        return {Color(235, 20, 20, 26), Color(150, 20, 20, 26), Color(105, 255, 255, 255), Color(45, 0, 0, 0), Color(45, 0, 0, 0)};
+    if (!g_darkBehind)
+        return {Color(235, 20, 20, 26), Color(150, 20, 20, 26), Color(150, 255, 255, 255), Color(45, 0, 0, 0), Color(45, 0, 0, 0)};
     return {Color(245, 255, 255, 255), Color(160, 255, 255, 255), Color(46, 255, 255, 255), Color(55, 255, 255, 255), Color(60, 255, 255, 255)};
 }
 const Color kBlue(255, 10, 122, 255);
@@ -183,7 +184,7 @@ void DrawMain(Graphics& g, const SystemState& st) {
     row(m + S(12), st.wifiOn, Icon::Wifi, L"Wi-Fi", wifi);
     Zone_(m + S(10), m + S(12), S(36), S(36), Hit::WifiToggle);
     Zone_(m + S(50), m + S(8), S(120), S(44), Hit::WifiList);
-    row(m + S(64), st.btOn, Icon::Bluetooth, L"Bluetooth", !st.btPresent ? L"Not available" : st.btOn ? L"On" : L"Off");
+    row(m + S(64), st.btOn, Icon::Bluetooth, L"Bluetooth", !st.btPresent ? L"Not available" : !st.btOn ? L"Off" : st.btDevice.empty() ? L"On" : st.btDevice);
     Zone_(m + S(10), m + S(64), S(36), S(36), Hit::BtToggle);
     Zone_(m + S(50), m + S(60), S(120), S(44), Hit::BtOpen);
     row(m + S(116), st.airplane == 1, Icon::Plane, L"Airplane",
@@ -224,20 +225,31 @@ void DrawMain(Graphics& g, const SystemState& st) {
     Circle(g, t, m + S(282), y + S(32), S(26), false, Icon::Chevron);
     Zone_(m + S(280), y + S(30), S(32), S(32), Hit::Output);
 
-    // Media
+    // Media: what is playing, with controls for it
     y += S(80);
-    Tile(g, t, m, y, S(316), S(62));
-    DrawLabel(g, L"Media", m + S(14), y, S(110), S(62), S(13), t.ink, true);
+    Tile(g, t, m, y, S(316), S(100));
+    float artX = m + S(10), artY = y + S(10), side = S(46);
+    if (st.media && st.art) {
+        g.DrawImage(st.art.get(), RectF(artX, artY, side, side));
+    } else {
+        FillRound(g, Color(50, 128, 128, 140), artX, artY, side, side, S(9));
+        DrawIcon(g, Icon::Play, artX + side / 2, artY + side / 2, S(22), t.dim);
+    }
+    std::wstring who = st.artist;
+    if (who.empty()) who = st.player;
+    else if (!st.player.empty()) who += L" \u00b7 " + st.player;
+    DrawLabel(g, st.media ? st.title : L"Nothing playing", m + S(66), y + S(13), S(240), S(20), S(13), t.ink, true);
+    DrawLabel(g, st.media ? who : L"Play music or a video to see it here", m + S(66), y + S(33), S(240), S(18), S(11), t.dim);
     const Icon icons[] = {Icon::Prev, Icon::Play, Icon::Next};
     const Hit hits[] = {Hit::Prev, Hit::Play, Hit::Next};
     for (int i = 0; i < 3; ++i) {
-        float x = m + S(160) + i * S(52);
-        DrawIcon(g, icons[i], x + S(22), y + S(31), S(26), t.ink);
-        Zone_(x, y + S(9), S(44), S(44), hits[i]);
+        float x = m + S(80) + i * S(56);
+        DrawIcon(g, icons[i], x + S(22), y + S(78), S(24), t.ink);
+        Zone_(x, y + S(60), S(44), S(36), hits[i]);
     }
 
     SYSTEM_POWER_STATUS power{};
-    y += S(68);
+    y += S(106);
     if (GetSystemPowerStatus(&power) && power.BatteryLifePercent <= 100 && !(power.BatteryFlag & 128)) {
         Tile(g, t, m, y, S(316), S(28));
         DrawBattery(g, m + S(14), y + S(8), S(24), S(12), power.BatteryLifePercent, power.ACLineStatus == 1, t.ink);
@@ -294,7 +306,7 @@ void DrawList(Graphics& g, const SystemState& st) {
 bool UpdateBackdrop() {
     int pad = static_cast<int>(S(28));
     RECT rc{g_x - pad, g_y - pad, g_x + g_canvas.Width() + pad, g_y + g_canvas.Height() + pad};
-    return g_backdrop.Update(rc, Live(), static_cast<int>(S(g_settings.liquid ? 7.f : 16.f)));
+    return g_backdrop.Update(rc, Live(), static_cast<int>(S(g_settings.liquid ? 7.f : 16.f) * std::clamp((100 - g_settings.clear) / 50.f, 0.4f, 1.f)));
 }
 
 Motion g_motion;
@@ -325,8 +337,10 @@ void Render() {
     g_y = std::max(0, g_bottom - height);
     if (resized || !g_backdrop.Valid()) UpdateBackdrop();
     g_canvas.Clear();
+    g_darkBehind = DarkBehind(g_backdrop, POINT{g_x, g_y}, 0, 0, static_cast<float>(width), static_cast<float>(height),
+                              SystemUsesLightTheme(), g_darkBehind);
     DrawGlass(g_canvas, g_backdrop, POINT{g_x, g_y}, 0, 0, static_cast<float>(width), static_cast<float>(height),
-              S(24), g_scale, g_settings.liquid, SystemUsesLightTheme(), false);
+              S(24), g_scale, g_settings.liquid, !g_darkBehind, false);
     g_zones.clear();
     Graphics g(g_canvas.Image());
     g.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -386,9 +400,9 @@ void Press(float x, float y) {
             SetCapture(g_panel);
             DragTo(x);
             return;
-        case Hit::Prev: SendKey(VK_MEDIA_PREV_TRACK); break;
-        case Hit::Play: SendKey(VK_MEDIA_PLAY_PAUSE); break;
-        case Hit::Next: SendKey(VK_MEDIA_NEXT_TRACK); break;
+        case Hit::Prev: SystemMediaCommand(VK_MEDIA_PREV_TRACK); break;
+        case Hit::Play: SystemMediaCommand(VK_MEDIA_PLAY_PAUSE); break;
+        case Hit::Next: SystemMediaCommand(VK_MEDIA_NEXT_TRACK); break;
         case Hit::Back: g_listView = false; break;
         case Hit::Network:
             if (zone.index < static_cast<int>(st.networks.size())) {
@@ -418,6 +432,7 @@ LRESULT CALLBACK PanelProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     changed |= v != g_volume || m != g_muted;
                 }
                 if (ticks % 60 == 0) SystemRefresh(g_listView);
+                if (ticks % 16 == 0) SystemRefreshMedia();  // about once a second
                 if (changed) Render();
             }
             return 0;
@@ -543,6 +558,7 @@ void PanelToggle(int anchorRight, int anchorBottom, float scale) {
     g_listView = false;
     ReadAudio();
     SystemRefresh(false);
+    SystemRefreshMedia();
     g_backdrop.Invalidate();
     g_motion.To(true);
     Render();

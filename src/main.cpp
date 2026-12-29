@@ -130,13 +130,25 @@ void LogWindowsVersion() {
         GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion")));
     OSVERSIONINFOW v{};
     v.dwOSVersionInfoSize = sizeof(v);
-    if (fn && fn(&v) == 0) LogLine(L"---- GlassDock 0.9 starting, Windows build " + std::to_wstring(v.dwBuildNumber));
+    if (fn && fn(&v) == 0) LogLine(L"---- GlassDock 0.9.8 starting, Windows build " + std::to_wstring(v.dwBuildNumber));
 }
 }  // namespace
 
 std::wstring DataDir() {
     static std::wstring dir;
     if (dir.empty()) {
+        // Portable: with "portable.txt" beside the program, everything stays in its folder.
+        wchar_t exe[MAX_PATH] = L"";
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        std::wstring folder = exe;
+        folder.resize(folder.find_last_of(L'\\') + 1);
+        if (GetFileAttributesW((folder + L"portable.txt").c_str()) != INVALID_FILE_ATTRIBUTES) {
+            const std::wstring data = folder + L"data";
+            if (CreateDirectoryW(data.c_str(), nullptr) || GetLastError() == ERROR_ALREADY_EXISTS) {
+                dir = data;
+                return dir;
+            }
+        }
         wchar_t base[MAX_PATH] = L".";
         SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, base);
         dir = std::wstring(base) + L"\\GlassDock";
@@ -150,6 +162,8 @@ void SaveSettings() {
     WriteInt(L"liveGlass", g_settings.liveGlass);
     WriteInt(L"hideTaskbar", g_settings.hideTaskbar);
     WriteInt(L"size", g_settings.size);
+    WriteInt(L"icon", g_settings.icon);
+    WriteInt(L"clear", g_settings.clear);
     WriteInt(L"reserve", g_settings.reserve);
 }
 
@@ -240,7 +254,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     if (ReadInt(L"version", 0) != 9) {
         WriteInt(L"hideTaskbar", 1);
         WriteInt(L"liveGlass", 1);
-        for (const wchar_t* key : {L"busy_wifi", L"busy_bluetooth", L"busy_brightness", L"busy_dnd", L"busy_airplane", L"busy_night"}) WriteInt(key, 0);
+        for (const wchar_t* key : {L"busy_wifi", L"busy_bluetooth", L"busy_brightness", L"busy_dnd", L"busy_airplane", L"busy_night", L"busy_media", L"busy_btname"}) WriteInt(key, 0);
         WriteInt(L"version", 9);
     }
 
@@ -253,7 +267,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     g_settings.liveGlass = ReadInt(L"liveGlass", 1) != 0;
     g_settings.hideTaskbar = ReadInt(L"hideTaskbar", 1) != 0;
     g_settings.reserve = ReadInt(L"reserve", 0) != 0;
-    g_settings.size = std::clamp(ReadInt(L"size", 75), 50, 130);
+    g_settings.size = std::clamp(ReadInt(L"size", 75), 40, 200);
+    g_settings.icon = std::clamp(ReadInt(L"icon", 100), 50, 180);
+    g_settings.clear = std::clamp(ReadInt(L"clear", 75), 0, 100);
 
     // Remember how the taskbar was set, then let it auto-hide under the dock.
     // A value left in the file means the last run did not exit cleanly: keep it.

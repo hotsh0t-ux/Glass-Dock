@@ -7,11 +7,11 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 add_executable(GlassDock WIN32
-  src/main.cpp src/dock.cpp src/panel.cpp src/gfx.cpp src/apps.cpp src/system.cpp src/tray.cpp src/flyout.cpp)
+  src/main.cpp src/dock.cpp src/panel.cpp src/gfx.cpp src/apps.cpp src/system.cpp src/tray.cpp src/flyout.cpp src/input.cpp src/resources.rc)
 
 target_compile_definitions(GlassDock PRIVATE UNICODE _UNICODE NOMINMAX)
 target_link_libraries(GlassDock PRIVATE
-  gdiplus dwmapi shell32 shlwapi ole32 oleaut32 uuid propsys wlanapi wbemuuid dxva2 advapi32 gdi32 user32)
+  gdiplus dwmapi shell32 shlwapi ole32 oleaut32 uuid propsys wlanapi wbemuuid dxva2 advapi32 gdi32 user32 bthprops)
 
 if(MSVC)
   # Visual Studio embeds the manifest itself.

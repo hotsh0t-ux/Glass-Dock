@@ -34,7 +34,7 @@ int IconAt(int x, int y) {
 bool UpdateBackdrop() {
     int pad = static_cast<int>(S(24));
     RECT rc{g_x - pad, g_y - pad, g_x + g_canvas.Width() + pad, g_y + g_canvas.Height() + pad};
-    return g_backdrop.Update(rc, g_live, static_cast<int>(S(g_settings.liquid ? 7.f : 16.f)));
+    return g_backdrop.Update(rc, g_live, static_cast<int>(S(g_settings.liquid ? 7.f : 16.f) * std::clamp((100 - g_settings.clear) / 50.f, 0.4f, 1.f)));
 }
 
 Motion g_motion;
@@ -65,7 +65,10 @@ void Render() {
     g_y = std::max(0, g_bottom - height);
     if (resized || !g_backdrop.Valid()) UpdateBackdrop();
     g_canvas.Clear();
-    bool light = SystemUsesLightTheme();
+    static bool dark = false;
+    dark = DarkBehind(g_backdrop, POINT{g_x, g_y}, 0, 0, static_cast<float>(width), static_cast<float>(height),
+                      SystemUsesLightTheme(), dark);
+    const bool light = !dark;
     DrawGlass(g_canvas, g_backdrop, POINT{g_x, g_y}, 0, 0, static_cast<float>(width), static_cast<float>(height),
               S(18), g_scale, g_settings.liquid, light, false);
     Graphics g(g_canvas.Image());
@@ -82,7 +85,7 @@ void Render() {
         // Show the app's own pixels unscaled when they are a sensible size; that is sharpest.
         float size = static_cast<float>(image->GetWidth());
         if (size < S(16) * 0.9f || size > S(24)) size = S(20);
-        g.DrawImage(image, RectF(std::floor(x + (S(kCell) - size) / 2), std::floor(y + (S(kCell) - size) / 2), size, size));
+        DrawIconOn(g, g_icons[i].image, RectF(std::floor(x + (S(kCell) - size) / 2), std::floor(y + (S(kCell) - size) / 2), size, size), dark);
     }
     if (g_hover >= 0 && g_hover < static_cast<int>(g_icons.size())) {
         const std::wstring& tip = g_icons[g_hover].tip;

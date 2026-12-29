@@ -1,4 +1,6 @@
 #include "system.h"
+#include <atomic>
+#include <bluetoothapis.h>
 #include <wlanapi.h>
 #include <mmdeviceapi.h>
 #include <endpointvolume.h>
@@ -77,8 +79,9 @@ struct IAsyncOperationAbi : IInspectable {
     virtual HRESULT STDMETHODCALLTYPE get_Completed(void**) = 0;
     virtual HRESULT STDMETHODCALLTYPE GetResults(T*) = 0;
 };
+template <class T>
 struct IVectorViewAbi : IInspectable {
-    virtual HRESULT STDMETHODCALLTYPE GetAt(UINT32, IRadioAbi**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetAt(UINT32, T**) = 0;
     virtual HRESULT STDMETHODCALLTYPE get_Size(UINT32*) = 0;
 };
 // The next two are not documented by Microsoft; layouts follow open-source tools that use them.
@@ -91,6 +94,50 @@ struct IRadioManagerAbi : IUnknown {
     virtual HRESULT STDMETHODCALLTYPE GetUIRadioInstances(IUnknown** list) = 0;
     virtual HRESULT STDMETHODCALLTYPE GetSystemRadioState(int* radiosOn, int* extra, int* reason) = 0;
     virtual HRESULT STDMETHODCALLTYPE SetSystemRadioState(int radiosOn) = 0;
+};
+// Windows.Media.Control: what the volume pop-up knows about music and videos.
+struct ISessionAbi : IInspectable {
+    virtual HRESULT STDMETHODCALLTYPE get_SourceAppUserModelId(HSTRING*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryGetMediaPropertiesAsync(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetTimelineProperties(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetPlaybackInfo(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryPlayAsync(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryPauseAsync(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryStopAsync(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryRecordAsync(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryFastForwardAsync(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryRewindAsync(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TrySkipNextAsync(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TrySkipPreviousAsync(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryChangeChannelUpAsync(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryChangeChannelDownAsync(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE TryTogglePlayPauseAsync(IUnknown**) = 0;
+};
+struct IPlaybackInfoAbi : IInspectable {
+    virtual HRESULT STDMETHODCALLTYPE get_Controls(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_PlaybackStatus(int*) = 0;
+};
+struct IMediaPropertiesAbi : IInspectable {
+    virtual HRESULT STDMETHODCALLTYPE get_Title(HSTRING*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_Subtitle(HSTRING*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_AlbumArtist(HSTRING*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_Artist(HSTRING*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_AlbumTitle(HSTRING*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_TrackNumber(int*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_Genres(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_AlbumTrackCount(int*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_PlaybackType(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_Thumbnail(IUnknown**) = 0;
+};
+struct IStreamReferenceAbi : IInspectable {
+    virtual HRESULT STDMETHODCALLTYPE OpenReadAsync(IUnknown**) = 0;
+};
+struct ISessionManagerAbi : IInspectable {
+    virtual HRESULT STDMETHODCALLTYPE GetCurrentSession(ISessionAbi**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetSessions(IUnknown**) = 0;
+};
+struct ISessionManagerStaticsAbi : IInspectable {
+    virtual HRESULT STDMETHODCALLTYPE RequestAsync(IUnknown**) = 0;
 };
 }  // namespace winabi
 
@@ -144,7 +191,7 @@ void ForEachRadio(Fn fn) {
     IRadioStaticsAbi* statics = RadioStatics();
     if (!statics) return;
     IUnknown* op = nullptr;
-    IVectorViewAbi* list = nullptr;
+    IVectorViewAbi<IRadioAbi>* list = nullptr;
     if (SUCCEEDED(statics->GetRadiosAsync(&op)) && Await(op, &list) && list) {
         UINT32 n = 0;
         list->get_Size(&n);
@@ -411,6 +458,207 @@ int NightLight(int set) {
     return set;
 }
 
+// ---- Connected Bluetooth devices -------------------------------------------
+
+std::wstring ConnectedBluetooth() {
+    BLUETOOTH_DEVICE_SEARCH_PARAMS search{};
+    search.dwSize = sizeof(search);
+    search.fReturnAuthenticated = search.fReturnRemembered = search.fReturnConnected = TRUE;
+    BLUETOOTH_DEVICE_INFO device{};
+    device.dwSize = sizeof(device);
+    std::wstring first;
+    int count = 0;
+    if (HBLUETOOTH_DEVICE_FIND find = BluetoothFindFirstDevice(&search, &device)) {
+        do {
+            if (device.fConnected && device.szName[0] && ++count == 1) first = device.szName;
+        } while (BluetoothFindNextDevice(find, &device));
+        BluetoothFindDeviceClose(find);
+    }
+    if (count > 1) first += L" +" + std::to_wstring(count - 1);
+    return first;
+}
+
+// ---- Now playing -----------------------------------------------------------
+
+const GUID IID_SessionStatics = {0x2050c4ee, 0x11a0, 0x57de, {0xae, 0xd7, 0xc9, 0x7c, 0x70, 0x33, 0x82, 0x45}};
+
+template <class Fn>
+Fn Combase(const char* name) {
+    static HMODULE dll = LoadLibraryW(L"combase.dll");
+    return dll ? reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(dll, name))) : nullptr;
+}
+
+std::wstring TakeString(HSTRING value) {
+    static auto raw = Combase<PCWSTR(WINAPI*)(HSTRING, UINT32*)>("WindowsGetStringRawBuffer");
+    static auto destroy = Combase<HRESULT(WINAPI*)(HSTRING)>("WindowsDeleteString");
+    std::wstring result;
+    if (value && raw) result = raw(value, nullptr);
+    if (value && destroy) destroy(value);
+    return result;
+}
+
+ISessionManagerAbi* MediaManager() {
+    static ISessionManagerAbi* manager = nullptr;
+    if (manager) return manager;
+    auto create = Combase<HRESULT(WINAPI*)(PCNZWCH, UINT32, HSTRING*)>("WindowsCreateString");
+    auto destroy = Combase<HRESULT(WINAPI*)(HSTRING)>("WindowsDeleteString");
+    auto factory = Combase<HRESULT(WINAPI*)(HSTRING, REFIID, void**)>("RoGetActivationFactory");
+    if (!create || !destroy || !factory) return nullptr;
+    const wchar_t name[] = L"Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager";
+    HSTRING hs = nullptr;
+    if (FAILED(create(name, static_cast<UINT32>(wcslen(name)), &hs))) return nullptr;
+    ISessionManagerStaticsAbi* statics = nullptr;
+    if (SUCCEEDED(factory(hs, IID_SessionStatics, reinterpret_cast<void**>(&statics))) && statics) {
+        IUnknown* op = nullptr;
+        if (SUCCEEDED(statics->RequestAsync(&op))) Await(op, &manager);
+        statics->Release();
+    }
+    destroy(hs);
+    return manager;
+}
+
+int PlaybackStatus(ISessionAbi* session) {
+    IUnknown* raw = nullptr;
+    int status = 0;
+    if (SUCCEEDED(session->GetPlaybackInfo(&raw)) && raw) {
+        static_cast<IPlaybackInfoAbi*>(static_cast<IInspectable*>(raw))->get_PlaybackStatus(&status);
+        raw->Release();
+    }
+    return status;
+}
+constexpr int kPlaying = 4;
+
+std::wstring SourceId(ISessionAbi* session) {
+    HSTRING id = nullptr;
+    return SUCCEEDED(session->get_SourceAppUserModelId(&id)) ? TakeString(id) : L"";
+}
+
+// The session to show: one that is playing, else the one shown last, else Windows' choice.
+ISessionAbi* PickSession() {
+    static std::wstring last;
+    ISessionManagerAbi* manager = MediaManager();
+    if (!manager) return nullptr;
+    ISessionAbi* current = nullptr;
+    if (FAILED(manager->GetCurrentSession(&current))) current = nullptr;
+    ISessionAbi* chosen = nullptr;
+    if (current && PlaybackStatus(current) == kPlaying) chosen = current;
+    ISessionAbi* remembered = nullptr;
+    IUnknown* raw = nullptr;
+    if (!chosen && SUCCEEDED(manager->GetSessions(&raw)) && raw) {
+        auto* list = static_cast<IVectorViewAbi<ISessionAbi>*>(static_cast<IInspectable*>(raw));
+        UINT32 size = 0;
+        list->get_Size(&size);
+        for (UINT32 i = 0; i < size && !chosen; ++i) {
+            ISessionAbi* s = nullptr;
+            if (FAILED(list->GetAt(i, &s)) || !s) continue;
+            if (PlaybackStatus(s) == kPlaying) chosen = s;
+            else if (!remembered && SourceId(s) == last) remembered = s;
+            else s->Release();
+        }
+        raw->Release();
+    }
+    if (!chosen) chosen = remembered ? remembered : current;
+    if (remembered && remembered != chosen) remembered->Release();
+    if (current && current != chosen) current->Release();
+    if (chosen) last = SourceId(chosen);
+    return chosen;
+}
+
+// "Brave._crx_abc", "Spotify.exe", "Company.App_hash!App" -> something readable.
+std::wstring PlayerName(std::wstring id) {
+    size_t bang = id.find(L'!');
+    if (bang != std::wstring::npos) id.resize(id.find(L'_') < bang ? id.find(L'_') : bang);
+    size_t crx = id.find(L"._crx");
+    if (crx != std::wstring::npos) id.resize(crx);
+    if (id.size() > 4 && !_wcsicmp(id.c_str() + id.size() - 4, L".exe")) id.resize(id.size() - 4);
+    size_t dot = id.find_last_of(L'.');
+    if (dot != std::wstring::npos) id = id.substr(dot + 1);
+    // Some browsers report only an opaque hexadecimal ID.
+    if (id.size() >= 12 && id.find_first_not_of(L"0123456789ABCDEF") == std::wstring::npos) return L"";
+    return id;
+}
+
+std::shared_ptr<Gdiplus::Bitmap> LoadArt(IUnknown* reference) {
+    std::shared_ptr<Gdiplus::Bitmap> result;
+    static HMODULE shcore = LoadLibraryW(L"shcore.dll");
+    if (!shcore || !reference) return result;
+    using Wrap = HRESULT(WINAPI*)(IUnknown*, REFIID, void**);
+    auto wrap = reinterpret_cast<Wrap>(reinterpret_cast<void*>(GetProcAddress(shcore, "CreateStreamOverRandomAccessStream")));
+    IUnknown* op = nullptr;
+    IUnknown* opened = nullptr;
+    auto* source = static_cast<IStreamReferenceAbi*>(static_cast<IInspectable*>(reference));
+    if (!wrap || FAILED(source->OpenReadAsync(&op)) || !Await(op, &opened) || !opened) return result;
+    IStream* stream = nullptr;
+    if (SUCCEEDED(wrap(opened, IID_IStream, reinterpret_cast<void**>(&stream))) && stream) {
+        Gdiplus::Bitmap decoded(stream);
+        if (decoded.GetLastStatus() == Gdiplus::Ok && decoded.GetWidth() && decoded.GetHeight()) {
+            // Square crop from the middle, copied so the stream can be released.
+            int side = static_cast<int>(std::min(decoded.GetWidth(), decoded.GetHeight()));
+            result = std::make_shared<Gdiplus::Bitmap>(128, 128, PixelFormat32bppPARGB);
+            Gdiplus::Graphics g(result.get());
+            g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+            g.DrawImage(&decoded, Gdiplus::Rect(0, 0, 128, 128), (static_cast<int>(decoded.GetWidth()) - side) / 2,
+                        (static_cast<int>(decoded.GetHeight()) - side) / 2, side, side, Gdiplus::UnitPixel);
+        }
+        stream->Release();
+    }
+    opened->Release();
+    return result;
+}
+
+void RefreshMedia() {
+    static std::wstring artKey;
+    static std::shared_ptr<Gdiplus::Bitmap> art;
+    static int artTries = 0;
+    SystemState now;
+    // Guard (and log) only until it has worked once: this runs every second.
+    static bool proven = false;
+    if (proven || FeatureBegin(L"media")) {
+        if (ISessionAbi* session = PickSession()) {
+            now.playing = PlaybackStatus(session) == kPlaying;
+            now.player = PlayerName(SourceId(session));
+            IUnknown* op = nullptr;
+            IUnknown* raw = nullptr;
+            if (SUCCEEDED(session->TryGetMediaPropertiesAsync(&op)) && Await(op, &raw) && raw) {
+                auto* info = static_cast<IMediaPropertiesAbi*>(static_cast<IInspectable*>(raw));
+                HSTRING text = nullptr;
+                if (SUCCEEDED(info->get_Title(&text))) now.title = TakeString(text);
+                text = nullptr;
+                if (SUCCEEDED(info->get_Artist(&text))) now.artist = TakeString(text);
+                std::wstring key = now.title + L"\n" + now.artist;
+                if (key != artKey) { artKey = key; art.reset(); artTries = 0; }
+                if (!art && artTries < 4) {  // browsers often publish the picture a moment later
+                    ++artTries;
+                    IUnknown* thumb = nullptr;
+                    if (SUCCEEDED(info->get_Thumbnail(&thumb)) && thumb) {
+                        art = LoadArt(thumb);
+                        thumb->Release();
+                    }
+                }
+                now.art = art;
+                raw->Release();
+            }
+            now.media = !now.title.empty();
+            session->Release();
+        }
+        if (!proven) FeatureEnd(L"media");
+        proven = proven || now.media;
+    }
+    bool changed;
+    {
+        std::lock_guard<std::mutex> hold(g_lock);
+        changed = now.media != g_state.media || now.playing != g_state.playing || now.title != g_state.title ||
+                  now.artist != g_state.artist || now.player != g_state.player || now.art != g_state.art;
+        g_state.media = now.media; g_state.playing = now.playing; g_state.title = now.title;
+        g_state.artist = now.artist; g_state.player = now.player; g_state.art = now.art;
+    }
+    if (changed) {
+        static std::wstring logged;
+        if (now.player != logged) { logged = now.player; LogLine(L"Media from: " + now.player); }
+        Notify();
+    }
+}
+
 void Refresh(bool scan) {
     SystemState s;
     if (FeatureBegin(L"wifi")) { ReadWifi(s, scan); FeatureEnd(L"wifi"); }
@@ -419,8 +667,11 @@ void Refresh(bool scan) {
     if (FeatureBegin(L"dnd")) { s.dnd = DoNotDisturb(-1); FeatureEnd(L"dnd"); }
     if (FeatureBegin(L"airplane")) { s.airplane = Airplane(-1); FeatureEnd(L"airplane"); }
     s.night = NightLight(-1);
+    if (s.btOn && FeatureBegin(L"btname")) { s.btDevice = ConnectedBluetooth(); FeatureEnd(L"btname"); }
     {
         std::lock_guard<std::mutex> hold(g_lock);
+        s.media = g_state.media; s.playing = g_state.playing; s.title = g_state.title;
+        s.artist = g_state.artist; s.player = g_state.player; s.art = g_state.art;
         g_state = s;
         if (g_wantedBrightness >= 0) g_state.brightness = g_wantedBrightness;
         g_refreshQueued = false;
@@ -558,6 +809,33 @@ void SystemSetDnd(bool on) { Toggle(&SystemState::dnd, L"dnd", DoNotDisturb, on,
 void SystemSetNight(bool on) { Toggle(&SystemState::night, L"night", NightLight, on, L"ms-settings:nightlight"); }
 void SystemSetAirplane(bool on) {
     Toggle(&SystemState::airplane, L"airplane", Airplane, on, L"ms-settings:network-airplanemode");
+}
+
+void SystemRefreshMedia() {
+    static std::atomic<bool> queued{false};
+    if (queued.exchange(true)) return;  // never let them pile up
+    Post([] { RefreshMedia(); queued = false; });
+}
+
+void SystemMediaCommand(WORD vk) {
+    Post([vk] {
+        bool done = false;
+        if (FeatureBegin(L"media")) {
+            if (ISessionAbi* session = PickSession()) {
+                IUnknown* op = nullptr;
+                unsigned char accepted = 0;
+                HRESULT hr = vk == VK_MEDIA_NEXT_TRACK ? session->TrySkipNextAsync(&op)
+                             : vk == VK_MEDIA_PREV_TRACK ? session->TrySkipPreviousAsync(&op)
+                                                         : session->TryTogglePlayPauseAsync(&op);
+                done = SUCCEEDED(hr) && Await(op, &accepted) && accepted;
+                session->Release();
+            }
+            FeatureEnd(L"media");
+        }
+        if (!done) SendKey(vk);  // the ordinary media key
+        Sleep(250);
+        RefreshMedia();
+    });
 }
 
 void SystemConnect(const std::wstring& profile) {
