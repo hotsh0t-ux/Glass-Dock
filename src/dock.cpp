@@ -404,7 +404,7 @@ bool FullscreenAppActive() {
                                  L"XamlExplorerHostIslandWindow", L"MultitaskingViewFrame", L"ForegroundStaging"})
         if (!wcscmp(cls, shell)) return false;
     // Judge by the drawing area, as a maximised window's frame reaches past the screen edges.
-    // With "Keep windows above the dock" off, a maximised window fills the screen and counts too.
+    // Unless the dock is set to always stay up, a maximised window fills the screen and counts too.
     // Also apps with an ordinary title bar, whose drawing area starts below it.
     if (!g_settings.reserve && IsZoomed(fg) &&
         MonitorFromWindow(fg, MONITOR_DEFAULTTONULL) == MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY))
@@ -412,6 +412,9 @@ bool FullscreenAppActive() {
     RECT client{};
     GetClientRect(fg, &client);
     MapWindowPoints(fg, nullptr, reinterpret_cast<POINT*>(&client), 2);
+    // Set to stay up: a maximised window with a title bar never counts as full screen.
+    if (g_settings.reserve && IsZoomed(fg) && (GetWindowLongW(fg, GWL_STYLE) & WS_CAPTION) == WS_CAPTION &&
+        client.top > 0) return false;
     if (Covers(client)) return true;
     // Borderless games sometimes report a smaller drawing area than their window.
     RECT window{};
@@ -612,7 +615,7 @@ void SetStartWithWindows(bool on) {
     RegCloseKey(key);
 }
 
-enum Command { cmdNew = 1, cmdPin, cmdClose, cmdLiquid, cmdFrosted, cmdLive, cmdHide, cmdStartup, cmdTaskMgr, cmdQuit, cmdReserve, cmdImport,
+enum Command { cmdNew = 1, cmdPin, cmdClose, cmdLiquid, cmdFrosted, cmdLive, cmdHide, cmdStartup, cmdTaskMgr, cmdQuit, cmdStay, cmdAutoHide, cmdImport,
                cmdAskClear, cmdAskSize, cmdAskIcon, cmdClear = 1000, cmdSize = 2000, cmdIcon = 3000 };
 
 void SetSize(int percent) {
@@ -678,7 +681,10 @@ void ShowMenu(int index) {
         values(L"Dock size (or Ctrl + scroll)", {50, 60, 75, 90, 100, 115}, g_settings.size, cmdSize, cmdAskSize);
         values(L"Icon size", {75, 100, 125, 150}, g_settings.icon, cmdIcon, cmdAskIcon);
         AppendMenuW(menu, MF_STRING, cmdImport, L"Import pins from Windows taskbar");
-        AppendMenuW(menu, check(g_settings.reserve), cmdReserve, L"Keep windows above the dock");
+        HMENU stay = CreatePopupMenu();
+        AppendMenuW(stay, check(g_settings.reserve), cmdStay, L"Always stay up (maximised windows sit above it)");
+        AppendMenuW(stay, check(!g_settings.reserve), cmdAutoHide, L"Hide for maximised windows");
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(stay), L"Dock visibility");
         AppendMenuW(menu, check(g_settings.hideTaskbar), cmdHide, L"Hide Windows taskbar completely");
         AppendMenuW(menu, check(StartsWithWindows()), cmdStartup, L"Start with Windows");
         AppendMenuW(menu, MF_STRING, cmdTaskMgr, L"Task Manager");
@@ -713,8 +719,8 @@ void ShowMenu(int index) {
             if (AskNumber(g_dock, L"Icon size", L"Icon size %", 50, 180, v)) SetIconSize(v);
             break;
         }
-        case cmdReserve:
-            g_settings.reserve = !g_settings.reserve;
+        case cmdStay: case cmdAutoHide:
+            g_settings.reserve = cmd == cmdStay;
             SaveSettings();
             RegisterAppBar(false);
             RegisterAppBar(true);

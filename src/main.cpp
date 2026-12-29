@@ -130,7 +130,7 @@ void LogWindowsVersion() {
         GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion")));
     OSVERSIONINFOW v{};
     v.dwOSVersionInfoSize = sizeof(v);
-    if (fn && fn(&v) == 0) LogLine(L"---- GlassDock 0.9.8 starting, Windows build " + std::to_wstring(v.dwBuildNumber));
+    if (fn && fn(&v) == 0) LogLine(L"---- GlassDock 0.9.9 starting, Windows build " + std::to_wstring(v.dwBuildNumber));
 }
 }  // namespace
 

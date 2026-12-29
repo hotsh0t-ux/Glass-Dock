@@ -28,7 +28,7 @@ one entry to your user registry, so turn it off before you move or delete the fo
 - Control panel: Wi-Fi, Bluetooth, Airplane mode, Do Not Disturb, Night Light, brightness, volume,
   battery, and what is playing with cover art
 - Text and black logos turn white when what is behind the glass is dark
-- Hides for full-screen and maximised apps, and stays hidden in games
+- Stays up or hides for maximised windows, your choice; hides for full-screen apps and games
 - Adjustable dock and icon size
 
 ## Use it
@@ -41,6 +41,7 @@ one entry to your user registry, so turn it off before you move or delete the fo
 | Right-click an icon | Pin, unpin, close |
 | Right-click the dock > Import pins | Copy the pins from the Windows taskbar (also done on first run) |
 | Right-click the dock or Start | Glass style, live background, size, transparency, start with Windows, quit |
+| Right-click the dock > Dock visibility | Keep the dock up, or hide it for maximised windows |
 | Ctrl + scroll over the dock | Change the dock size |
 | Toggle-switch icon | Control panel |
 | Clock | Windows notifications and calendar |
@@ -85,4 +86,4 @@ MinGW-w64; the Visual Studio build has not been tried.
 
 The installer and portable zip are made on Linux with NSIS and the MinGW-w64 tools:
 
-    installer/build-release.sh 0.9.8 build/GlassDock.exe dist
+    installer/build-release.sh 0.9.9 build/GlassDock.exe dist
