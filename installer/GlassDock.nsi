@@ -87,6 +87,8 @@ SectionEnd
 
 Section "Start with Windows" SecStartup
   WriteRegStr HKCU "${RUNKEY}" "GlassDock" '"$INSTDIR\GlassDock.exe"'
+  ; Clear an old "Disabled" from Task Manager, or Windows ignores the entry above.
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "GlassDock"
 SectionEnd
 
 Section /o "Desktop shortcut" SecDesktop
