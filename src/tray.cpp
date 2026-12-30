@@ -330,6 +330,10 @@ void TrayStop() {
     g_icons.clear();
 }
 
+void TrayStepAside() {
+    if (g_tray) SetWindowPos(g_tray, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
 void TrayKeepOnTop() {
     // Apps find the taskbar by class name and get the top-most match.
     if (g_tray && FindWindowW(L"Shell_TrayWnd", nullptr) != g_tray)

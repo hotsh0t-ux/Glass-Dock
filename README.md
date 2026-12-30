@@ -55,7 +55,7 @@ Windows settings page.
 
 ## Known limits
 
-- This is an early release, tried on very few PCs. The installer and portable mode have only been
+- GlassDock has been tried on very few PCs. The installer and portable mode have only been
   tested in a simulator (Wine), not on real Windows.
 - Main screen only.
 - Do Not Disturb, Night Light and Airplane mode use methods Microsoft does not document, so a
@@ -86,4 +86,4 @@ MinGW-w64; the Visual Studio build has not been tried.
 
 The installer and portable zip are made on Linux with NSIS and the MinGW-w64 tools:
 
-    installer/build-release.sh 0.9.9 build/GlassDock.exe dist
+    installer/build-release.sh 1.0.0 build/GlassDock.exe dist

@@ -356,14 +356,24 @@ void RegisterAppBar(bool on) {
         return;
     }
     abd.uCallbackMessage = WM_APP_APPBAR;
+    TrayStepAside();  // the app-bar calls must reach Explorer, not our tray stand-in
     if (!g_appbar) g_appbar = SHAppBarMessage(ABM_NEW, &abd) != 0;
-    if (!g_appbar || !g_settings.reserve) return;  // still registered for full-screen notices
+    if (!g_appbar || !g_settings.reserve) {  // still registered for full-screen notices
+        if (g_settings.reserve) LogLine(L"Stay up: Windows did not accept the app bar");
+        TrayKeepOnTop();
+        return;
+    }
     int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
     abd.uEdge = ABE_BOTTOM;
     abd.rc = RECT{0, sh - static_cast<int>(S(DockH() + kBottom + 4)), sw, sh};
     SHAppBarMessage(ABM_QUERYPOS, &abd);
     abd.rc.top = abd.rc.bottom - static_cast<int>(S(DockH() + kBottom + 4));
     SHAppBarMessage(ABM_SETPOS, &abd);
+    TrayKeepOnTop();
+    RECT work{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    LogLine(L"Stay up: asked for space from y=" + std::to_wstring(abd.rc.top) + L", work area now ends at y=" +
+            std::to_wstring(work.bottom));
 }
 
 void ApplyCaptureMode() {
@@ -413,8 +423,8 @@ bool FullscreenAppActive() {
     GetClientRect(fg, &client);
     MapWindowPoints(fg, nullptr, reinterpret_cast<POINT*>(&client), 2);
     // Set to stay up: a maximised window with a title bar never counts as full screen.
-    if (g_settings.reserve && IsZoomed(fg) && (GetWindowLongW(fg, GWL_STYLE) & WS_CAPTION) == WS_CAPTION &&
-        client.top > 0) return false;
+    if (g_settings.reserve && IsZoomed(fg) && (GetWindowLongW(fg, GWL_STYLE) & WS_CAPTION) == WS_CAPTION)
+        return false;
     if (Covers(client)) return true;
     // Borderless games sometimes report a smaller drawing area than their window.
     RECT window{};
@@ -594,9 +604,24 @@ int HitTest(float x, float y) {
     return -1;
 }
 
+constexpr wchar_t kStartupApproved[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+
+// Ticked only if Windows will really start this copy: the entry points here and has not been
+// switched off in Task Manager.
 bool StartsWithWindows() {
-    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"GlassDock",
-                        RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+    wchar_t value[MAX_PATH + 4] = L"";
+    DWORD size = sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"GlassDock",
+                     RRF_RT_REG_SZ, nullptr, value, &size) != ERROR_SUCCESS)
+        return false;
+    wchar_t path[MAX_PATH] = L"";
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (_wcsicmp(value, (L"\"" + std::wstring(path) + L"\"").c_str())) return false;
+    BYTE state[16] = {};
+    size = sizeof(state);
+    return RegGetValueW(HKEY_CURRENT_USER, kStartupApproved, L"GlassDock", RRF_RT_REG_BINARY, nullptr, state,
+                        &size) != ERROR_SUCCESS || !(state[0] & 1);
 }
 
 void SetStartWithWindows(bool on) {
@@ -604,6 +629,7 @@ void SetStartWithWindows(bool on) {
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_SET_VALUE, &key))
         return;
     if (on) {
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, kStartupApproved, L"GlassDock");  // undo "Disabled" in Task Manager
         wchar_t path[MAX_PATH];
         GetModuleFileNameW(nullptr, path, MAX_PATH);
         std::wstring quoted = L"\"" + std::wstring(path) + L"\"";
@@ -721,6 +747,7 @@ void ShowMenu(int index) {
         }
         case cmdStay: case cmdAutoHide:
             g_settings.reserve = cmd == cmdStay;
+            LogLine(g_settings.reserve ? L"Dock visibility: always stay up" : L"Dock visibility: hide for maximised");
             SaveSettings();
             RegisterAppBar(false);
             RegisterAppBar(true);
@@ -738,7 +765,10 @@ void ShowMenu(int index) {
             break;
         case cmdLive: g_settings.liveGlass = !g_settings.liveGlass; SaveSettings(); ApplyCaptureMode(); Wake(); break;
         case cmdHide: g_settings.hideTaskbar = !g_settings.hideTaskbar; SaveSettings(); ApplyTaskbarMode(); break;
-        case cmdStartup: SetStartWithWindows(!StartsWithWindows()); break;
+        case cmdStartup:
+            SetStartWithWindows(!StartsWithWindows());
+            LogLine(StartsWithWindows() ? L"Start with Windows: on" : L"Start with Windows: off");
+            break;
         case cmdTaskMgr: OpenUri(L"taskmgr.exe"); break;
         case cmdQuit: LogLine(L"Quit from menu"); QuitApp(); break;
     }
@@ -964,6 +994,7 @@ HWND CreateDock() {
     Rebuild();
     ApplyCaptureMode();
     RegisterAppBar(true);
+    LogLine(StartsWithWindows() ? L"Start with Windows: on" : L"Start with Windows: off");
     UpdateBackdrop();
     Draw();  // starts fully below the edge, then slides in
     g_slide.To(true);

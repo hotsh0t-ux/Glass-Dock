@@ -17,6 +17,8 @@ struct TrayIcon {
 bool TrayStart(HWND notify);
 void TrayStop();
 void TrayKeepOnTop();
+// Lets FindWindow("Shell_TrayWnd") find Explorer's taskbar until TrayKeepOnTop.
+void TrayStepAside();
 std::vector<TrayIcon> TrayIcons();  // visible icons only
 void TrayOpen(const std::wstring& id);          // for icons with a program path
 void TrayClick(const std::wstring& id, UINT buttonMessage, POINT at);
