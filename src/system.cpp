@@ -13,6 +13,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <set>
 #include <thread>
 
 #ifndef WLAN_AVAILABLE_NETWORK_CONNECTED
@@ -217,7 +218,9 @@ void ReadRadios(SystemState& s) {
 }
 
 void SetRadio(int wanted, bool on) {
-    if (!FeatureBegin(L"bluetooth")) return;
+    const wchar_t* settings = wanted == kRadioWifi ? L"ms-settings:network-wifi" : L"ms-settings:bluetooth";
+    // Both switches use the same Windows feature. If it crashed last time, offer Settings instead.
+    if (!FeatureBegin(L"bluetooth")) { OpenUri(settings); return; }
     ForEachRadio([&](IRadioStaticsAbi* statics, IRadioAbi* radio) {
         int kind = 0;
         radio->get_Kind(&kind);
@@ -229,7 +232,7 @@ void SetRadio(int wanted, bool on) {
         int result = 0;
         if (SUCCEEDED(radio->SetStateAsync(on ? kRadioOn : kRadioOff, &op))) Await(op, &result);
         if (result != 1)  // not "Allowed": let the user do it in Settings
-            OpenUri(wanted == kRadioWifi ? L"ms-settings:network-wifi" : L"ms-settings:bluetooth");
+            OpenUri(settings);
     });
     FeatureEnd(L"bluetooth");
 }
@@ -260,9 +263,23 @@ void ReadWifi(SystemState& s, bool scan) {
         DWORD err = WlanQueryInterface(wlan, &id, wlan_intf_opcode_current_connection, nullptr, &size,
                                        reinterpret_cast<PVOID*>(&conn), nullptr);
         if (err == ERROR_SUCCESS && conn) {
-            if (conn->isState == wlan_interface_state_connected)
+            if (conn->isState == wlan_interface_state_connected) {
+                s.wifiOn = true;
                 s.ssid = SsidText(conn->wlanAssociationAttributes.dot11Ssid);
+            }
             WlanFreeMemory(conn);
+        }
+
+        // Read on/off here too, so it is still right when the radio feature is being skipped.
+        PWLAN_RADIO_STATE radio = nullptr;
+        size = 0;
+        err = WlanQueryInterface(wlan, &id, wlan_intf_opcode_radio_state, nullptr, &size,
+                                 reinterpret_cast<PVOID*>(&radio), nullptr);
+        if (err == ERROR_SUCCESS && radio) {
+            for (DWORD i = 0; i < std::min<DWORD>(radio->dwNumberOfPhys, WLAN_MAX_PHY_INDEX); ++i)
+                s.wifiOn |= radio->PhyRadioState[i].dot11SoftwareRadioState == dot11_radio_state_on &&
+                            radio->PhyRadioState[i].dot11HardwareRadioState == dot11_radio_state_on;
+            WlanFreeMemory(radio);
         }
 
         PWLAN_AVAILABLE_NETWORK_LIST list = nullptr;
@@ -659,15 +676,26 @@ void RefreshMedia() {
     }
 }
 
+// Only the first successful read in each run is guarded, so routine polling does not
+// keep rewriting settings.ini. Runs on the worker thread only.
+void ReadGuarded(const wchar_t* name, const std::function<void()>& read) {
+    static std::set<std::wstring> proven;
+    if (proven.count(name)) { read(); return; }
+    if (!FeatureBegin(name)) return;
+    read();
+    FeatureEnd(name);
+    proven.insert(name);
+}
+
 void Refresh(bool scan) {
     SystemState s;
-    if (FeatureBegin(L"wifi")) { ReadWifi(s, scan); FeatureEnd(L"wifi"); }
-    if (FeatureBegin(L"bluetooth")) { ReadRadios(s); FeatureEnd(L"bluetooth"); }
-    if (FeatureBegin(L"brightness")) { s.brightness = Brightness(-1); FeatureEnd(L"brightness"); }
-    if (FeatureBegin(L"dnd")) { s.dnd = DoNotDisturb(-1); FeatureEnd(L"dnd"); }
-    if (FeatureBegin(L"airplane")) { s.airplane = Airplane(-1); FeatureEnd(L"airplane"); }
+    ReadGuarded(L"wifi", [&] { ReadWifi(s, scan); });
+    ReadGuarded(L"bluetooth", [&] { ReadRadios(s); });
+    ReadGuarded(L"brightness", [&] { s.brightness = Brightness(-1); });
+    ReadGuarded(L"dnd", [&] { s.dnd = DoNotDisturb(-1); });
+    ReadGuarded(L"airplane", [&] { s.airplane = Airplane(-1); });
     s.night = NightLight(-1);
-    if (s.btOn && FeatureBegin(L"btname")) { s.btDevice = ConnectedBluetooth(); FeatureEnd(L"btname"); }
+    if (s.btOn) ReadGuarded(L"btname", [&] { s.btDevice = ConnectedBluetooth(); });
     {
         std::lock_guard<std::mutex> hold(g_lock);
         s.media = g_state.media; s.playing = g_state.playing; s.title = g_state.title;
