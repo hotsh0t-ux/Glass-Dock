@@ -29,6 +29,8 @@ using std::max;
 
 constexpr UINT WM_APP_SYSUPDATE = WM_APP + 1;   // background system state changed
 constexpr UINT WM_APP_APPBAR    = WM_APP + 2;   // appbar notifications
+constexpr UINT WM_APP_FRAME     = WM_APP + 4;   // time to draw the dock's next frame (+3 is in tray.h)
+constexpr UINT WM_APP_ICONOF    = WM_APP + 5;   // where is the icon of window wParam? fills RECT* lParam, 1 if it has one
 
 struct Settings {
     bool liquid = true;        // false = frosted blur

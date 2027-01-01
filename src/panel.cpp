@@ -1,5 +1,6 @@
 // The Mac-style control panel.
 #include "gfx.h"
+#include "icons.h"
 #include "system.h"
 #include "ui.h"
 #include "anim.h"
@@ -42,109 +43,16 @@ Theme Colors() {
         return {Color(235, 20, 20, 26), Color(150, 20, 20, 26), Color(150, 255, 255, 255), Color(45, 0, 0, 0), Color(45, 0, 0, 0)};
     return {Color(245, 255, 255, 255), Color(160, 255, 255, 255), Color(46, 255, 255, 255), Color(55, 255, 255, 255), Color(60, 255, 255, 255)};
 }
-const Color kBlue(255, 10, 122, 255);
+const Color kBlue(255, 10, 122, 255), kOrange(255, 255, 149, 0), kIndigo(255, 94, 92, 230);
 
-// ---- Vector icons, drawn in a square of side s centred on (cx, cy) ----------
+// How many waves the speaker shows.
+int Waves(float volume) { return volume <= 0 ? 0 : volume < 0.34f ? 1 : volume < 0.67f ? 2 : 3; }
 
-enum class Icon { Wifi, Bluetooth, Plane, Moon, Night, Sun, Speaker, Muted, Play, Prev, Next, Chevron, Back, Lock, Check };
-
-void DrawIcon(Graphics& g, Icon icon, float cx, float cy, float s, const Color& c) {
-    Pen pen(c, s * 0.1f);
-    pen.SetStartCap(LineCapRound);
-    pen.SetEndCap(LineCapRound);
-    pen.SetLineJoin(LineJoinRound);
-    SolidBrush brush(c);
-    auto P = [&](float x, float y) { return PointF(cx + x * s, cy + y * s); };
-    auto poly = [&](std::initializer_list<PointF> pts) {
-        std::vector<PointF> v(pts);
-        g.FillPolygon(&brush, v.data(), static_cast<int>(v.size()));
-    };
-    auto lines = [&](std::initializer_list<PointF> pts) {
-        std::vector<PointF> v(pts);
-        g.DrawLines(&pen, v.data(), static_cast<int>(v.size()));
-    };
-    switch (icon) {
-        case Icon::Wifi:
-            for (int i = 1; i <= 2; ++i) {
-                float r = s * 0.27f * i;
-                g.DrawArc(&pen, cx - r, cy + s * 0.25f - r, r * 2, r * 2, 225.f, 90.f);
-            }
-            g.FillEllipse(&brush, cx - s * .08f, cy + s * .17f, s * .16f, s * .16f);
-            break;
-        case Icon::Bluetooth:
-            lines({P(-.22f, -.22f), P(.22f, .22f), P(0, .44f), P(0, -.44f), P(.22f, -.22f), P(-.22f, .22f)});
-            break;
-        case Icon::Plane:
-            poly({P(0, -.48f), P(.08f, -.34f), P(.08f, -.12f), P(.46f, .1f), P(.46f, .2f), P(.08f, .08f), P(.07f, .28f),
-                  P(.18f, .38f), P(.18f, .46f), P(0, .4f), P(-.18f, .46f), P(-.18f, .38f), P(-.07f, .28f), P(-.08f, .08f),
-                  P(-.46f, .2f), P(-.46f, .1f), P(-.08f, -.12f), P(-.08f, -.34f)});
-            break;
-        case Icon::Moon: {
-            GraphicsPath path;
-            path.AddArc(cx - s * .42f, cy - s * .42f, s * .84f, s * .84f, 30.f, 240.f);
-            path.AddBezier(P(0, -.42f), P(-.08f, .02f), P(.14f, .24f), P(.364f, .21f));
-            path.CloseFigure();
-            g.FillPath(&brush, &path);
-            break;
-        }
-        case Icon::Sun:
-        case Icon::Night:
-            g.FillEllipse(&brush, cx - s * .18f, cy - s * .18f, s * .36f, s * .36f);
-            for (int i = 0; i < 8; ++i) {
-                if (icon == Icon::Night && i > 0 && i < 4) continue;
-                float a = i * 0.7854f;
-                g.DrawLine(&pen, P(std::cos(a) * .32f, std::sin(a) * .32f), P(std::cos(a) * .44f, std::sin(a) * .44f));
-            }
-            break;
-        case Icon::Speaker:
-        case Icon::Muted:
-            poly({P(-.46f, -.14f), P(-.26f, -.14f), P(-.02f, -.36f), P(-.02f, .36f), P(-.26f, .14f), P(-.46f, .14f)});
-            if (icon == Icon::Speaker) {
-                g.DrawArc(&pen, cx - s * .14f, cy - s * .2f, s * .36f, s * .4f, -55.f, 110.f);
-                g.DrawArc(&pen, cx - s * .24f, cy - s * .38f, s * .68f, s * .76f, -55.f, 110.f);
-            } else {
-                lines({P(.14f, -.16f), P(.44f, .16f)});
-                lines({P(.44f, -.16f), P(.14f, .16f)});
-            }
-            break;
-        case Icon::Play:
-            poly({P(-.44f, -.3f), P(.04f, 0), P(-.44f, .3f)});
-            g.FillRectangle(&brush, cx + s * .14f, cy - s * .29f, s * .11f, s * .58f);
-            g.FillRectangle(&brush, cx + s * .34f, cy - s * .29f, s * .11f, s * .58f);
-            break;
-        case Icon::Prev:
-            poly({P(0, -.28f), P(-.42f, 0), P(0, .28f)});
-            poly({P(.42f, -.28f), P(0, 0), P(.42f, .28f)});
-            break;
-        case Icon::Next:
-            poly({P(0, -.28f), P(.42f, 0), P(0, .28f)});
-            poly({P(-.42f, -.28f), P(0, 0), P(-.42f, .28f)});
-            break;
-        case Icon::Chevron: lines({P(-.14f, -.28f), P(.16f, 0), P(-.14f, .28f)}); break;
-        case Icon::Back: lines({P(.14f, -.28f), P(-.16f, 0), P(.14f, .28f)}); break;
-        case Icon::Lock:
-            g.DrawArc(&pen, cx - s * .2f, cy - s * .38f, s * .4f, s * .44f, 180.f, 180.f);
-            FillRound(g, c, cx - s * .3f, cy - s * .16f, s * .6f, s * .5f, s * .1f);
-            break;
-        case Icon::Check: lines({P(-.36f, .02f), P(-.1f, .28f), P(.38f, -.26f)}); break;
-    }
-}
-
-void DrawBattery(Graphics& g, float x, float y, float w, float h, int percent, bool charging, const Color& c) {
-    Pen pen(c, std::max(1.f, h * 0.11f));
-    GraphicsPath body;
-    RoundRectPath(body, x, y, w - h * 0.2f, h, h * 0.25f);
-    g.DrawPath(&pen, &body);
-    FillRound(g, c, x + w - h * 0.12f, y + h * 0.3f, h * 0.14f, h * 0.4f, h * 0.05f);
-    float inner = (w - h * 0.2f - h * 0.36f) * std::clamp(percent, 0, 100) / 100.f;
-    Color fill = charging ? Color(255, 48, 190, 90) : percent <= 20 ? Color(255, 230, 70, 60) : c;
-    if (inner > 0) FillRound(g, fill, x + h * 0.18f, y + h * 0.18f, inner, h * 0.64f, h * 0.1f);
-}
-
-void Circle(Graphics& g, const Theme& t, float x, float y, float d, bool on, Icon icon) {
-    SolidBrush fill(on ? kBlue : t.off);
+void Circle(Graphics& g, const Theme& t, float x, float y, float d, bool on, Icon icon,
+            const Color& lit = kBlue, int level = 3) {
+    SolidBrush fill(on ? lit : t.off);
     g.FillEllipse(&fill, x, y, d, d);
-    DrawIcon(g, icon, x + d / 2, y + d / 2, d * 0.56f, on ? Color(255, 255, 255, 255) : t.ink);
+    DrawIcon(g, icon, x + d / 2, y + d / 2, d * 0.58f, on ? Color(255, 255, 255, 255) : t.ink, level);
 }
 
 void Zone_(float x, float y, float w, float h, Hit hit, int index = 0) {
@@ -175,8 +83,9 @@ void DrawMain(Graphics& g, const SystemState& st) {
 
     // Connectivity tile
     Tile(g, t, m, m, S(172), S(164));
-    auto row = [&](float y, bool on, Icon icon, const wchar_t* title, const std::wstring& sub) {
-        Circle(g, t, m + S(10), y, S(36), on, icon);
+    auto row = [&](float y, bool on, Icon icon, const wchar_t* title, const std::wstring& sub,
+                   const Color& lit = kBlue) {
+        Circle(g, t, m + S(10), y, S(36), on, icon, lit);
         DrawLabel(g, title, m + S(52), y, S(116), S(19), S(13), t.ink, true);
         DrawLabel(g, sub, m + S(52), y + S(18), S(116), S(17), S(11), t.dim);
     };
@@ -188,26 +97,26 @@ void DrawMain(Graphics& g, const SystemState& st) {
     Zone_(m + S(10), m + S(64), S(36), S(36), Hit::BtToggle);
     Zone_(m + S(50), m + S(60), S(120), S(44), Hit::BtOpen);
     row(m + S(116), st.airplane == 1, Icon::Plane, L"Airplane",
-        st.airplane < 0 ? L"Open settings" : st.airplane ? L"On" : L"Off");
+        st.airplane < 0 ? L"Open settings" : st.airplane ? L"On" : L"Off", kOrange);
     Zone_(m + S(6), m + S(112), S(162), S(44), Hit::Airplane);
 
     // Focus and night light
-    auto small = [&](float y, Icon icon, const wchar_t* a, const wchar_t* b, Hit hit, bool on) {
+    auto small = [&](float y, Icon icon, const wchar_t* a, const wchar_t* b, Hit hit, bool on, const Color& lit) {
         float x = m + S(182);
         Tile(g, t, x, y, S(134), S(77));
-        Circle(g, t, x + S(10), y + S(21), S(34), on, icon);
+        Circle(g, t, x + S(10), y + S(21), S(34), on, icon, lit);
         DrawLabel(g, a, x + S(50), y + S(20), S(84), S(18), S(12), t.ink, true);
         DrawLabel(g, b, x + S(50), y + S(38), S(84), S(18), S(12), t.ink, true);
         Zone_(x, y, S(134), S(77), hit);
     };
-    small(m, Icon::Moon, L"Do Not", L"Disturb", Hit::Focus, st.dnd == 1);
-    small(m + S(87), Icon::Night, L"Night", L"Light", Hit::Night, st.night == 1);
+    small(m, Icon::Moon, L"Do Not", L"Disturb", Hit::Focus, st.dnd == 1, kIndigo);
+    small(m + S(87), Icon::Night, L"Night", L"Light", Hit::Night, st.night == 1, kOrange);
 
     // Display
     float y = m + S(174);
     Tile(g, t, m, y, S(316), S(70));
     DrawLabel(g, L"Display", m + S(12), y + S(7), S(200), S(20), S(13), t.ink, true);
-    DrawIcon(g, Icon::Sun, m + S(22), y + S(45), S(18), t.ink);
+    DrawIcon(g, Icon::Sun, m + S(22), y + S(45), S(20), t.ink);
     bool canDim = st.brightness >= 0;
     g_brightTrack = Slider(g, t, m + S(40), y + S(34), S(264), st.brightness / 100.f, canDim);
     if (!canDim) DrawLabel(g, L"Not adjustable on this screen", g_brightTrack.X, g_brightTrack.Y,
@@ -218,7 +127,7 @@ void DrawMain(Graphics& g, const SystemState& st) {
     y += S(80);
     Tile(g, t, m, y, S(316), S(70));
     DrawLabel(g, L"Sound", m + S(12), y + S(7), S(200), S(20), S(13), t.ink, true);
-    DrawIcon(g, g_muted ? Icon::Muted : Icon::Speaker, m + S(22), y + S(45), S(20), t.ink);
+    DrawIcon(g, g_muted ? Icon::Muted : Icon::Speaker, m + S(22), y + S(45), S(21), t.ink, Waves(g_volume));
     Zone_(m + S(8), y + S(31), S(30), S(30), Hit::Mute);
     g_volumeTrack = Slider(g, t, m + S(40), y + S(34), S(236), g_muted ? 0 : g_volume, g_hasAudio);
     Zone_(g_volumeTrack.X, g_volumeTrack.Y - S(6), g_volumeTrack.Width, S(34), Hit::Volume);
@@ -233,14 +142,14 @@ void DrawMain(Graphics& g, const SystemState& st) {
         g.DrawImage(st.art.get(), RectF(artX, artY, side, side));
     } else {
         FillRound(g, Color(50, 128, 128, 140), artX, artY, side, side, S(9));
-        DrawIcon(g, Icon::Play, artX + side / 2, artY + side / 2, S(22), t.dim);
+        DrawIcon(g, Icon::Note, artX + side / 2, artY + side / 2, S(22), t.dim);
     }
     std::wstring who = st.artist;
     if (who.empty()) who = st.player;
     else if (!st.player.empty()) who += L" \u00b7 " + st.player;
     DrawLabel(g, st.media ? st.title : L"Nothing playing", m + S(66), y + S(13), S(240), S(20), S(13), t.ink, true);
     DrawLabel(g, st.media ? who : L"Play music or a video to see it here", m + S(66), y + S(33), S(240), S(18), S(11), t.dim);
-    const Icon icons[] = {Icon::Prev, Icon::Play, Icon::Next};
+    const Icon icons[] = {Icon::Prev, st.media && st.playing ? Icon::Pause : Icon::Play, Icon::Next};
     const Hit hits[] = {Hit::Prev, Hit::Play, Hit::Next};
     for (int i = 0; i < 3; ++i) {
         float x = m + S(80) + i * S(56);
@@ -291,7 +200,7 @@ void DrawList(Graphics& g, const SystemState& st) {
     for (int i = 0; i < count && !st.wifiListBlocked; ++i) {
         const WifiNetwork& n = st.networks[i];
         float ry = y + i * S(kListRow);
-        Circle(g, t, m + S(8), ry + S(6), S(26), n.connected, Icon::Wifi);
+        Circle(g, t, m + S(8), ry + S(6), S(26), n.connected, Icon::Wifi, kBlue, n.signal < 34 ? 1 : n.signal < 67 ? 2 : 3);
         DrawLabel(g, n.ssid, m + S(42), ry, S(200), S(kListRow), S(13), n.signal < 25 ? t.dim : t.ink, n.connected);
         if (n.secured) DrawIcon(g, Icon::Lock, m + S(270), ry + S(19), S(15), t.dim);
         if (n.connected) DrawIcon(g, Icon::Check, m + S(296), ry + S(19), S(15), t.ink);
@@ -510,7 +419,7 @@ void DrawStatus(Graphics& g, float x, float y, float w, float h, float scale, co
     DrawIcon(g, st.airplane == 1 ? Icon::Plane : Icon::Wifi, cx, cy, icon,
              st.airplane == 1 || !st.wifiPresent || st.wifiOn ? ink : faded);
     cx += icon * 1.4f;
-    DrawIcon(g, !audio || muted || level <= 0 ? Icon::Muted : Icon::Speaker, cx, cy, icon, ink);
+    DrawIcon(g, !audio || muted || level <= 0 ? Icon::Muted : Icon::Speaker, cx, cy, icon * 1.1f, ink, Waves(level));
     if (battery) {
         float bx = cx + icon * 0.85f;
         DrawBattery(g, bx, cy - 11 * scale, 26 * scale, 12 * scale, power.BatteryLifePercent, power.ACLineStatus == 1, ink);

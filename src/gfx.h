@@ -31,7 +31,13 @@ class Backdrop {
 public:
     // Returns true when the content changed since the previous call.
     bool Update(const RECT& screenRect, bool live, int blurRadius);
-    uint32_t Sample(int screenX, int screenY) const;
+    uint32_t Sample(int sx, int sy) const {
+        if (!valid_) return 0x404050;
+        const int w = rect_.right - rect_.left, h = rect_.bottom - rect_.top;
+        const int x = std::clamp(sx - static_cast<int>(rect_.left), 0, w - 1);
+        const int y = std::clamp(sy - static_cast<int>(rect_.top), 0, h - 1);
+        return blurred_[static_cast<size_t>(y) * w + x];
+    }
     void Invalidate() { valid_ = false; }
     bool Valid() const { return valid_; }
 private:

@@ -7,7 +7,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 add_executable(GlassDock WIN32
-  src/main.cpp src/dock.cpp src/panel.cpp src/gfx.cpp src/apps.cpp src/system.cpp src/tray.cpp src/flyout.cpp src/input.cpp src/resources.rc)
+  src/main.cpp src/dock.cpp src/panel.cpp src/gfx.cpp src/apps.cpp src/system.cpp src/tray.cpp src/flyout.cpp src/input.cpp src/genie.cpp src/icons.cpp src/resources.rc)
 
 target_compile_definitions(GlassDock PRIVATE UNICODE _UNICODE NOMINMAX)
 target_link_libraries(GlassDock PRIVATE

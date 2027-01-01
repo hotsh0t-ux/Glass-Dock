@@ -5,6 +5,7 @@
 #include "ui.h"
 #include "input.h"
 #include "anim.h"
+#include "genie.h"
 
 using namespace Gdiplus;
 
@@ -18,6 +19,8 @@ struct Item {
     float base = 0;           // resting width
     float x = 0, w = 0;       // current position inside the window
     float zoom = 1;
+    Spring slide;             // drawn this far from its place while sliding there
+    float lift = 0;           // 0..1, raised while being dragged
     bool dark = false;        // what is behind it is dark, so draw it in white
 };
 
@@ -51,7 +54,10 @@ std::wstring g_bounceKey;
 ULONGLONG g_bounceStart = 0;
 std::wstring g_clockText;
 UINT g_taskbarCreated = 0, g_shellHook = 0;
-UINT g_frameInterval = 0;
+constexpr UINT kEveryRefresh = 0, kStopped = UINT_MAX;
+UINT g_frameInterval = kStopped;
+FrameClock g_clock;            // drives the animations
+FrameTime g_frameTime;
 
 float S(float v) { return v * g_scale; }
 
@@ -68,7 +74,14 @@ float Spread() { return std::max(1.f, IconDp() / 48); }
 void SetFrameRate(UINT ms) {
     if (ms == g_frameInterval) return;
     g_frameInterval = ms;
-    SetTimer(g_dock, kFrameTimer, ms, nullptr);
+    if (ms == kEveryRefresh) {
+        KillTimer(g_dock, kFrameTimer);
+        g_clock.Run(g_dock, WM_APP_FRAME);
+        return;
+    }
+    g_clock.Pause();
+    if (ms == kStopped) KillTimer(g_dock, kFrameTimer);
+    else SetTimer(g_dock, kFrameTimer, ms, nullptr);
 }
 
 void BuildItems() {
@@ -86,7 +99,12 @@ void BuildItems() {
         it.base = S(base);
         it.key = key;
         for (const auto& old : g_items)
-            if (old.kind == k && old.key == key) { it.zoom = old.zoom; it.dark = old.dark; }
+            if (old.kind == k && old.key == key) {
+                it.zoom = old.zoom;
+                it.dark = old.dark;
+                it.slide = old.slide;
+                it.lift = old.lift;
+            }
         items.push_back(it);
     };
     add(Kind::Start, IconDp());
@@ -136,10 +154,10 @@ void Layout() {
 }
 
 // Moves zoom factors towards their targets. Returns true while still moving.
-bool Animate() {
+bool Animate(float seconds) {
     bool moving = false;
     float target = g_inside && !g_dragging ? 1.f : 0.f;  // no magnifying while moving an icon
-    g_hover += (target - g_hover) * 0.3f;
+    g_hover += (target - g_hover) * Towards(seconds, 0.044f);
     if (std::fabs(target - g_hover) < 0.01f) g_hover = target;
     else moving = true;
 
@@ -156,11 +174,19 @@ bool Animate() {
                 want = 1 + kZoom * c * c * g_hover;
             }
         }
-        float next = it.zoom + (want - it.zoom) * 0.45f;
+        float next = it.zoom + (want - it.zoom) * Towards(seconds, 0.026f);
         if (std::fabs(next - want) < 0.004f) next = want;
         else moving = true;
         if (next != it.zoom) g_dirty = true;
         it.zoom = next;
+
+        const float raised = g_dragging && it.kind == Kind::App && it.key == g_pressKey ? 1.f : 0.f;
+        if (!it.slide.Resting() || it.lift != raised) {
+            it.slide.Advance(seconds);
+            it.lift += (raised - it.lift) * Towards(seconds, 0.05f);
+            if (std::fabs(raised - it.lift) < 0.01f) it.lift = raised;
+            moving = g_dirty = true;
+        }
     }
     return moving;
 }
@@ -175,6 +201,12 @@ std::wstring ClockText() {
     GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, nullptr, nullptr, time, 32);
     GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, nullptr, L"ddd d MMM", date, 32, nullptr);
     return std::wstring(time) + L"\n" + date;
+}
+
+// Where the dragged icon is held: under the pointer, but never off the glass.
+float HeldX(float width) {
+    const float left = g_items.front().x - S(kPad), right = g_items.back().x + g_items.back().w + S(kPad);
+    return std::clamp(g_mouseX - width / 2, left, std::max(left, right - width));
 }
 
 void Draw() {
@@ -208,10 +240,9 @@ void Draw() {
     for (size_t i : order) {
         Item it = g_items[i];
         float size = it.w;
-        if (static_cast<int>(i) == dragged) {
-            it.x = std::clamp(g_mouseX - size / 2, left, std::max(left, right - size));
-        }
-        float y = baseline - size - (static_cast<int>(i) == dragged ? S(6) : 0);
+        if (static_cast<int>(i) == dragged) it.x = HeldX(size);
+        it.x += it.slide.x;
+        float y = baseline - size - S(6) * it.lift;
         // Black or white is chosen from what is behind each item, not from the Windows theme.
         it.dark = DarkBehind(g_backdrop, origin, it.x, top, std::max(it.w, S(20)), S(DockH()), light, it.dark);
         g_items[i].dark = it.dark;
@@ -321,29 +352,33 @@ void Frame() {
     if (g_slide.Moving()) { g_slide.Advance(220); g_dirty = true; }
     if (g_slide.Gone()) {  // finished sliding away
         if (IsWindowVisible(g_dock)) ShowWindow(g_dock, SW_HIDE);
+        SetFrameRate(kStopped);  // nothing to draw until it comes back
         return;
     }
     static ULONGLONG lastCapture = 0;
     static int quiet = 0;
-    bool moving = Animate();
+    static bool resting = true;
+    const float passed = g_frameTime.Next();
+    bool moving = Animate(resting ? std::min(passed, 0.008f) : passed);  // start gently after a rest
     ULONGLONG now = GetTickCount64();
     bool bouncing = !g_bounceKey.empty();
     bool animating = moving || bouncing || g_slide.Moving();
+    resting = !animating;
     if (!animating || now - lastCapture >= 33) {
         lastCapture = now;
         if (UpdateBackdrop()) { g_dirty = true; quiet = 0; }
         else if (quiet < 100) ++quiet;
     }
     if (g_dirty || bouncing) Draw();
-    // Fast while animating, slower when the background has stopped changing.
-    if (animating) SetFrameRate(15);
+    // In step with the screen while animating, slower when the background has stopped changing.
+    if (animating) SetFrameRate(kEveryRefresh);
     else if (!Live()) SetFrameRate(250);
     else SetFrameRate(quiet > 10 ? 120 : 33);
 }
 
 void Wake() {
     g_dirty = true;
-    SetFrameRate(15);
+    SetFrameRate(kEveryRefresh);
 }
 
 void RegisterAppBar(bool on) {
@@ -493,7 +528,7 @@ void SetDockVisible(bool visible) {
         FlyoutHide();
     }
     g_dirty = true;
-    SetTimer(g_dock, kFrameTimer, g_frameInterval = 10, nullptr);
+    SetFrameRate(kEveryRefresh);
 }
 
 // Runs while a full-screen app is in front: reveal at the bottom edge, unless it is a game.
@@ -583,6 +618,14 @@ void CALLBACK OnShellEvent(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG object, L
         GetClassNameW(hwnd, cls, 32);
         if (!wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Shell_SecondaryTrayWnd")) ApplyTaskbarMode();
     }
+}
+
+// Where an app's icon is on screen, for the minimise effect.
+RECT IconRect(const Item& it) {
+    const float top = static_cast<float>(g_winH) - S(DockH() + kBottom);
+    const float baseline = top + S((DockH() - IconDp()) / 2 - 1) + S(IconDp());
+    return RECT{g_winX + static_cast<LONG>(it.x), g_winY + static_cast<LONG>(baseline - it.w),
+                g_winX + static_cast<LONG>(it.x + it.w), g_winY + static_cast<LONG>(baseline)};
 }
 
 void Rebuild() {
@@ -797,7 +840,7 @@ void Click(int index) {
                 g_bounceKey = it.key;
                 g_bounceStart = GetTickCount64();
             }
-            g_apps.Activate(it.key);
+            g_apps.Activate(it.key, IconRect(it), g_dock);
             break;
         }
         case Kind::Control:
@@ -820,6 +863,14 @@ void Click(int index) {
 }
 
 // While an icon is dragged: move it into whichever app's place the pointer is over.
+void StartDrag() {
+    // The icon glides to the pointer from where it is, instead of jumping there.
+    Layout();
+    for (auto& it : g_items)
+        if (it.kind == Kind::App && it.key == g_pressKey) it.slide.x += it.x - HeldX(it.w);
+    g_dragging = true;
+}
+
 void DragTo(float x) {
     float left = (g_winW - RestWidth()) / 2 + S(kPad);
     int from = -1, over = -1;
@@ -833,12 +884,31 @@ void DragTo(float x) {
     }
     if (from < 0 || over < 0 || from == over) return;
     const std::wstring target = g_items[over].key;
+    // Note where every icon is on screen now, so the others can slide from there.
+    Layout();
+    std::vector<std::pair<std::wstring, float>> before;
+    for (const auto& it : g_items)
+        if (it.kind == Kind::App) before.emplace_back(it.key, g_winX + it.x + it.slide.x);
+    const int oldX = g_winX;
     g_apps.Move(g_pressKey, target, over > from);
     BuildItems();
     PlaceWindow();
+    g_mouseX += oldX - g_winX;  // the window may have moved under the pointer
+    Layout();
+    for (auto& it : g_items) {
+        if (it.kind != Kind::App || it.key == g_pressKey) continue;  // that one stays at the pointer
+        for (const auto& old : before)
+            if (old.first == it.key) it.slide.x = old.second - (g_winX + it.x);
+    }
 }
 
 void EndDrag() {
+    if (g_dragging) {  // the dropped icon slides into its place too
+        Layout();
+        for (auto& it : g_items)
+            if (it.kind == Kind::App && it.key == g_pressKey) it.slide.x += HeldX(it.w) - it.x;
+        g_apps.SaveMoves();
+    }
     g_dragging = false;
     g_pressKey.clear();
     POINT p;
@@ -892,7 +962,7 @@ LRESULT CALLBACK DockProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_mouseX = x;
             if (!g_pressKey.empty() && !g_dragging &&
                 (std::fabs(x - g_pressX) > S(6) || std::fabs(y - g_pressY) > S(10))) {
-                g_dragging = true;
+                StartDrag();
                 PanelHide();
                 FlyoutHide();
             }
@@ -901,6 +971,10 @@ LRESULT CALLBACK DockProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             Wake();
             return 0;
         }
+        case WM_APP_FRAME:
+            g_clock.Done();
+            if (g_frameInterval == kEveryRefresh) Frame();
+            return 0;
         case WM_MOUSELEAVE:
             if (g_dragging) return 0;
             g_inside = false;
@@ -943,6 +1017,17 @@ LRESULT CALLBACK DockProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_APP_TRAY:
             SetTimer(hwnd, kRefreshTimer, 100, nullptr);
             g_dirty = true;
+            return 0;
+        case WM_APP_ICONOF:  // asked by the minimise effect
+            for (const auto& a : g_apps.Apps()) {
+                if (std::find(a.windows.begin(), a.windows.end(), reinterpret_cast<HWND>(wp)) == a.windows.end()) continue;
+                Layout();
+                for (const auto& it : g_items)
+                    if (it.kind == Kind::App && it.key == a.key) {
+                        *reinterpret_cast<RECT*>(lp) = IconRect(it);
+                        return 1;
+                    }
+            }
             return 0;
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
@@ -1012,11 +1097,15 @@ HWND CreateDock() {
     g_eventHooks[1] = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, OnShellEvent, 0, 0,
                                       WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     TrayStart(g_dock);
+    GenieStart(g_dock);
     return g_dock;
 }
 
 void DestroyDock() {
     if (!g_dock) return;
+    GenieShutdown();
+    g_clock.Stop();
+    g_apps.SaveMoves();
     TrayStop();
     for (auto hook : g_eventHooks) if (hook) UnhookWinEvent(hook);
     KillTimer(g_dock, kFrameTimer);

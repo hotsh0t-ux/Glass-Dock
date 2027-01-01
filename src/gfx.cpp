@@ -108,7 +108,13 @@ bool Backdrop::Update(const RECT& rc, bool live, int blurRadius) {
     const size_t count = static_cast<size_t>(w) * h;
     uint64_t hash = 1469598103934665603ull;
     const uint32_t* p = raw_.Pixels();
-    for (size_t i = 0; i < count; ++i) hash = (hash ^ (p[i] & 0xffffff)) * 1099511628211ull;
+    size_t i = 0;
+    for (; i + 1 < count; i += 2) {  // two pixels at a time
+        const uint64_t two = (static_cast<uint64_t>(p[i + 1] & 0xffffff) << 32) | (p[i] & 0xffffff);
+        hash = (hash ^ two) * 1099511628211ull;
+        hash ^= hash >> 32;
+    }
+    if (i < count) hash = (hash ^ (p[i] & 0xffffff)) * 1099511628211ull;
     bool same = valid_ && hash == hash_ && blurRadius == radius_ && EqualRect(&rc, &rect_);
     if (same) return false;
 
@@ -122,14 +128,6 @@ bool Backdrop::Update(const RECT& rc, bool live, int blurRadius) {
         }
     }
     return true;
-}
-
-uint32_t Backdrop::Sample(int sx, int sy) const {
-    if (!valid_) return 0x404050;
-    int w = rect_.right - rect_.left, h = rect_.bottom - rect_.top;
-    int x = std::clamp(sx - static_cast<int>(rect_.left), 0, w - 1);
-    int y = std::clamp(sy - static_cast<int>(rect_.top), 0, h - 1);
-    return blurred_[static_cast<size_t>(y) * w + x];
 }
 
 // ---- Glass -----------------------------------------------------------------
@@ -151,25 +149,24 @@ void DrawGlass(Surface& dst, const Backdrop& bg, POINT origin,
     const float tint = std::min(0.85f, (light ? 0.42f : 0.34f) * (100 - g_settings.clear) / 50.f);
     const float tr = light ? 250.f : 28.f, tg = light ? 250.f : 30.f, tb = light ? 255.f : 40.f;
 
+    // Everything about a pixel that depends on its place in the slab, not on what is behind it.
+    struct Place { float cover, sa, edge, add; int rx, ry, gx, gy, bx, by; };
+
     for (int py = y0; py < y1; ++py) {
         uint32_t* out = dst.Pixels() + static_cast<size_t>(py) * dst.Width();
-        for (int px = x0; px < x1; ++px) {
+        auto place = [&](int px) {
+            Place at{};
             float dx = px + 0.5f - cx, dy = py + 0.5f - cy;
             float qx = std::fabs(dx) - (hw - radius), qy = std::fabs(dy) - (hh - radius);
             float ox = std::max(qx, 0.f), oy = std::max(qy, 0.f);
             float corner = std::sqrt(ox * ox + oy * oy);
             float d = corner + std::min(std::max(qx, qy), 0.f) - radius;  // < 0 inside
-            float cover = std::clamp(0.5f - d, 0.f, 1.f);
-
-            float sa = 0;
+            at.cover = std::clamp(0.5f - d, 0.f, 1.f);
             if (shadow && d > -1 && d < shadowSize) {
                 float t = 1 - std::max(d, 0.f) / shadowSize;
-                sa = 0.22f * t * t;
+                at.sa = 0.22f * t * t;
             }
-            if (cover <= 0) {
-                if (sa > 0) out[px] = static_cast<uint32_t>(sa * 255) << 24;
-                continue;
-            }
+            if (at.cover <= 0) return at;
 
             float nx, ny;
             if (qx > 0 && qy > 0) { nx = ox / corner; ny = oy / corner; }
@@ -179,18 +176,43 @@ void DrawGlass(Surface& dst, const Backdrop& bg, POINT origin,
             if (dy < 0) ny = -ny;
 
             float depth = std::max(-d, 0.f);
-            float edge = depth < bezel ? 1 - depth / bezel : 0;
-            int sx = origin.x + px, sy = origin.y + py;
-            float r, g, b;
+            const float edge = at.edge = depth < bezel ? 1 - depth / bezel : 0;
             if (liquid && edge > 0) {
                 // Lens: bend the background near the rim, red and blue slightly differently.
                 float disp = strength * edge * edge;
-                uint32_t cr = bg.Sample(sx + static_cast<int>(std::lround(nx * disp * 1.04f)),
-                                        sy + static_cast<int>(std::lround(ny * disp * 1.04f)));
-                uint32_t cg = bg.Sample(sx + static_cast<int>(std::lround(nx * disp)),
-                                        sy + static_cast<int>(std::lround(ny * disp)));
-                uint32_t cb = bg.Sample(sx + static_cast<int>(std::lround(nx * disp * 0.96f)),
-                                        sy + static_cast<int>(std::lround(ny * disp * 0.96f)));
+                at.rx = static_cast<int>(std::lround(nx * disp * 1.04f));
+                at.ry = static_cast<int>(std::lround(ny * disp * 1.04f));
+                at.gx = static_cast<int>(std::lround(nx * disp));
+                at.gy = static_cast<int>(std::lround(ny * disp));
+                at.bx = static_cast<int>(std::lround(nx * disp * 0.96f));
+                at.by = static_cast<int>(std::lround(ny * disp * 0.96f));
+            }
+            // Specular rim lit from the top-left (and its reflection bottom-right).
+            float rim = std::max(0.f, 1 - depth / (1.6f * scale));
+            float facing = std::fabs(nx * -0.45f + ny * -0.89f);
+            at.add = rim * (30 + 150 * facing * facing * facing);
+            if (liquid) at.add += 26 * edge * edge * edge;
+            return at;
+        };
+
+        // Between the rounded ends a whole row has the same distance to the rim.
+        const float above = std::fabs(py + 0.5f - cy) - (hh - radius);
+        const float reach = hw - radius + std::min(0.f, above) - 1;
+        const int same0 = static_cast<int>(std::ceil(cx - reach)), same1 = static_cast<int>(std::floor(cx + reach));
+        Place at{};
+        for (int px = x0; px < x1; ++px) {
+            if (px == x0 || px <= same0 || px >= same1) at = place(px);
+            const float cover = at.cover, sa = at.sa;
+            if (cover <= 0) {
+                if (sa > 0) out[px] = static_cast<uint32_t>(sa * 255) << 24;
+                continue;
+            }
+            int sx = origin.x + px, sy = origin.y + py;
+            float r, g, b;
+            if (liquid && at.edge > 0) {
+                uint32_t cr = bg.Sample(sx + at.rx, sy + at.ry);
+                uint32_t cg = bg.Sample(sx + at.gx, sy + at.gy);
+                uint32_t cb = bg.Sample(sx + at.bx, sy + at.by);
                 r = static_cast<float>((cr >> 16) & 255);
                 g = static_cast<float>((cg >> 8) & 255);
                 b = static_cast<float>(cb & 255);
@@ -211,14 +233,9 @@ void DrawGlass(Surface& dst, const Backdrop& bg, POINT origin,
             g += (tg - g) * tint;
             b += (tb - b) * tint;
 
-            // Specular rim lit from the top-left (and its reflection bottom-right).
-            float rim = std::max(0.f, 1 - depth / (1.6f * scale));
-            float facing = std::fabs(nx * -0.45f + ny * -0.89f);
-            float add = rim * (30 + 150 * facing * facing * facing);
-            if (liquid) add += 26 * edge * edge * edge;
-            r = std::clamp(r + add, 0.f, 255.f);
-            g = std::clamp(g + add, 0.f, 255.f);
-            b = std::clamp(b + add, 0.f, 255.f);
+            r = std::clamp(r + at.add, 0.f, 255.f);
+            g = std::clamp(g + at.add, 0.f, 255.f);
+            b = std::clamp(b + at.add, 0.f, 255.f);
 
             float a = cover + sa * (1 - cover);
             out[px] = (static_cast<uint32_t>(a * 255 + 0.5f) << 24) |

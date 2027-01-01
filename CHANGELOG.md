@@ -2,6 +2,24 @@
 
 All notable changes to GlassDock, newest first.
 
+## 1.1.0 (2027-01-01)
+
+### Added
+- Icons slide into place while you drag to reorder, and the dragged icon glides to the pointer.
+- Genie effect when an app is minimised with its own button or its dock icon, and when it is opened
+  again from the dock. Click the icon again on the way to turn it round. It follows the "animate windows" setting of Windows. (Based on
+  [Lumra](https://github.com/nylla8444/lumra), MIT; see THIRD-PARTY.txt.)
+
+### Changed
+- New solid, rounded icons in the control panel and on its dock button. Airplane mode and Night Light
+  turn orange and Do Not Disturb indigo when on, the speaker shows the volume, networks show their
+  signal, the play button turns into pause, and the battery shows a bolt while charging.
+- Dock animations follow the refresh rate of the screen instead of a fixed 64 frames a second.
+- Less processor work: the glass is drawn faster, reordering no longer goes through all open windows
+  or writes to disk at every step, and nothing is redrawn while the dock is hidden.
+
+### Fixed
+- A maximised window could come back at its normal size when restored from the dock.
 ## 1.0.1 (2026-12-30)
 
 ### Fixed

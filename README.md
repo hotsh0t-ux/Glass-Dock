@@ -24,6 +24,7 @@ one entry to your user registry, so turn it off before you move or delete the fo
 
 - Floating dock with a refracting or frosted glass look and adjustable transparency
 - Pinned and running apps, with magnification, drag to reorder, and import of your taskbar pins
+- Genie effect when a window is minimised, and when it is opened again from the dock
 - App tray icons behind an up arrow
 - Control panel: Wi-Fi, Bluetooth, Airplane mode, Do Not Disturb, Night Light, brightness, volume,
   battery, and what is playing with cover art
@@ -36,6 +37,7 @@ one entry to your user registry, so turn it off before you move or delete the fo
 | Action | Result |
 |---|---|
 | Click an icon | Open, switch to, or minimise the app |
+| Click it again while the window is still moving | Turn it round |
 | Middle-click | Open a new window |
 | Click and hold an icon, then drag | Move it. Dragging an open app among the pinned ones pins it |
 | Right-click an icon | Pin, unpin, close |
@@ -55,9 +57,10 @@ Windows settings page.
 
 ## Known limits
 
-- GlassDock has been tried on very few PCs. The installer and portable mode have only been
-  tested in a simulator (Wine), not on real Windows.
+- GlassDock has been tried on very few PCs.
 - Main screen only.
+- The genie effect follows the "animate windows" setting of Windows. Minimising with a keyboard shortcut
+  shows the normal Windows animation, and so may a program that draws its own title bar.
 - Do Not Disturb, Night Light and Airplane mode use methods Microsoft does not document, so a
   Windows update could break them.
 - With **Live background** on, the dock does not appear in screenshots or screen sharing.
@@ -86,9 +89,10 @@ MinGW-w64; the Visual Studio build has not been tried.
 
 The installer and portable zip are made on Linux with NSIS and the MinGW-w64 tools:
 
-    installer/build-release.sh 1.0.1 build/GlassDock.exe dist
+    installer/build-release.sh 1.1.0 build/GlassDock.exe dist
 
 ## License
 
 GlassDock is free software under the [GNU General Public License v3.0](LICENSE). It comes with
-no warranty.
+no warranty. The genie effect is based on [Lumra](https://github.com/nylla8444/lumra) (MIT); see
+[THIRD-PARTY.txt](THIRD-PARTY.txt).

@@ -1,4 +1,5 @@
 #include "apps.h"
+#include "genie.h"
 #include <propsys.h>
 #include <propkey.h>
 #include <cstdio>
@@ -550,7 +551,7 @@ void AppModel::Launch(const std::wstring& key) {
         ShellExecuteW(nullptr, L"open", a->launch.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
-void AppModel::Activate(const std::wstring& key) {
+void AppModel::Activate(const std::wstring& key, const RECT& icon, HWND dock) {
     DockApp* a = Find(key);
     if (!a) return;
     std::vector<HWND> list;
@@ -561,11 +562,20 @@ void AppModel::Activate(const std::wstring& key) {
     HWND target = list.front();
     auto it = std::find(list.begin(), list.end(), fg);
     if (it != list.end()) {
-        if (list.size() == 1) { ShowWindowAsync(fg, SW_MINIMIZE); return; }
+        if (list.size() == 1) {
+            if (!GenieMinimize(fg, icon, dock)) ShowWindowAsync(fg, SW_MINIMIZE);
+            return;
+        }
         // EnumWindows is z-ordered, so the last entry is the least recently used.
         target = list.back();
     }
-    if (IsIconic(target)) ShowWindowAsync(target, SW_RESTORE);
+    if (IsIconic(target)) {
+        if (GenieRestore(target, icon, dock)) return;
+        // SwitchToThisWindow also restores, and restoring twice would shrink a maximised window.
+        if (SetForegroundWindow(target)) ShowWindowAsync(target, SW_RESTORE);
+        else SwitchToThisWindow(target, TRUE);
+        return;
+    }
     if (!SetForegroundWindow(target)) SwitchToThisWindow(target, TRUE);
 }
 
@@ -602,18 +612,26 @@ void AppModel::Move(const std::wstring& key, const std::wstring& target, bool af
         auto where = at(pins_, target);
         if (where != pins_.end() && after) ++where;
         pins_.insert(where, pin);
-        SavePins();
-    } else if (!moved.pinned) {
-        // Two open apps that are not pinned: only their order for now.
-        apps_.erase(at(apps_, key));
-        auto where = at(apps_, target);
-        if (where != apps_.end() && after) ++where;
-        apps_.insert(where, moved);
-    } else {
+        moved_ = true;
+        if (!moved.pinned) {  // newly pinned: look at everything again
+            Refresh();
+            signature_.clear();
+            return;
+        }
+    } else if (moved.pinned) {
         return;  // pinned apps stay left of the separator
     }
-    Refresh();
+    // Only the order changes, so there is no need to go through all open windows.
+    apps_.erase(at(apps_, key));
+    auto where = at(apps_, target);
+    if (where != apps_.end() && after) ++where;
+    apps_.insert(where, moved);
     signature_.clear();
+}
+
+void AppModel::SaveMoves() {
+    if (moved_) SavePins();
+    moved_ = false;
 }
 
 void AppModel::CloseAll(const std::wstring& key) {
