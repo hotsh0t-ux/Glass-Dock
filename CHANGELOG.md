@@ -2,7 +2,7 @@
 
 All notable changes to GlassDock, newest first.
 
-## Unreleased
+## 1.1.1 (2027-01-03)
 
 ### Added
 - The genie effect is now called **Khaled's Mac Animation Engine** and can be switched off from the dock's right-click menu. It is on by default.

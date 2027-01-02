@@ -89,7 +89,7 @@ MinGW-w64; the Visual Studio build has not been tried.
 
 The installer and portable zip are made on Linux with NSIS and the MinGW-w64 tools:
 
-    installer/build-release.sh 1.1.0 build/GlassDock.exe dist
+    installer/build-release.sh 1.1.1 build/GlassDock.exe dist
 
 ## License
 
