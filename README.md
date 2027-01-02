@@ -24,7 +24,7 @@ one entry to your user registry, so turn it off before you move or delete the fo
 
 - Floating dock with a refracting or frosted glass look and adjustable transparency
 - Pinned and running apps, with magnification, drag to reorder, and import of your taskbar pins
-- Genie effect when a window is minimised, and when it is opened again from the dock
+- Khaled's Mac Animation Engine: a genie effect when a window is minimised, and when it is opened again from the dock
 - App tray icons behind an up arrow
 - Control panel: Wi-Fi, Bluetooth, Airplane mode, Do Not Disturb, Night Light, brightness, volume,
   battery, and what is playing with cover art
@@ -42,7 +42,7 @@ one entry to your user registry, so turn it off before you move or delete the fo
 | Click and hold an icon, then drag | Move it. Dragging an open app among the pinned ones pins it |
 | Right-click an icon | Pin, unpin, close |
 | Right-click the dock > Import pins | Copy the pins from the Windows taskbar (also done on first run) |
-| Right-click the dock or Start | Glass style, live background, size, transparency, start with Windows, quit |
+| Right-click the dock or Start | Glass style, live background, Khaled's Mac Animation Engine on or off, size, transparency, start with Windows, quit |
 | Right-click the dock > Dock visibility | Keep the dock up, or hide it for maximised windows |
 | Ctrl + scroll over the dock | Change the dock size |
 | Toggle-switch icon | Control panel |
@@ -59,7 +59,7 @@ Windows settings page.
 
 - GlassDock has been tried on very few PCs.
 - Main screen only.
-- The genie effect follows the "animate windows" setting of Windows. Minimising with a keyboard shortcut
+- Khaled's Mac Animation Engine follows the "animate windows" setting of Windows. Minimising with a keyboard shortcut
   shows the normal Windows animation, and so may a program that draws its own title bar.
 - Do Not Disturb, Night Light and Airplane mode use methods Microsoft does not document, so a
   Windows update could break them.

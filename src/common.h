@@ -40,6 +40,7 @@ struct Settings {
     int icon = 100;            // app icon size within the dock, percent
     int clear = 75;            // glass transparency, 0 = tinted .. 100 = clear
     bool reserve = false;      // keep maximised windows above the dock
+    bool genie = true;         // genie effect on minimise and restore
 };
 extern Settings g_settings;
 extern HINSTANCE g_instance;

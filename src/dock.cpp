@@ -685,7 +685,7 @@ void SetStartWithWindows(bool on) {
 }
 
 enum Command { cmdNew = 1, cmdPin, cmdClose, cmdLiquid, cmdFrosted, cmdLive, cmdHide, cmdStartup, cmdTaskMgr, cmdQuit, cmdStay, cmdAutoHide, cmdImport,
-               cmdAskClear, cmdAskSize, cmdAskIcon, cmdClear = 1000, cmdSize = 2000, cmdIcon = 3000 };
+               cmdAskClear, cmdAskSize, cmdAskIcon, cmdGenie, cmdClear = 1000, cmdSize = 2000, cmdIcon = 3000 };
 
 void SetSize(int percent) {
     percent = std::clamp(percent, 40, 200);
@@ -732,6 +732,7 @@ void ShowMenu(int index) {
         AppendMenuW(menu, check(g_settings.liquid), cmdLiquid, L"Liquid glass");
         AppendMenuW(menu, check(!g_settings.liquid), cmdFrosted, L"Frosted blur");
         AppendMenuW(menu, check(g_settings.liveGlass), cmdLive, L"Live background (hides dock from screenshots)");
+        AppendMenuW(menu, check(g_settings.genie), cmdGenie, L"Khaled's Mac Animation Engine");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         // Each list ends with "Custom", which shows the current value when it is not a preset.
         auto values = [&](const wchar_t* title, std::initializer_list<int> presets, int current, int base, int ask) {
@@ -807,6 +808,7 @@ void ShowMenu(int index) {
             Wake();
             break;
         case cmdLive: g_settings.liveGlass = !g_settings.liveGlass; SaveSettings(); ApplyCaptureMode(); Wake(); break;
+        case cmdGenie: g_settings.genie = !g_settings.genie; SaveSettings(); GenieEnable(g_settings.genie); break;
         case cmdHide: g_settings.hideTaskbar = !g_settings.hideTaskbar; SaveSettings(); ApplyTaskbarMode(); break;
         case cmdStartup:
             SetStartWithWindows(!StartsWithWindows());
@@ -1097,6 +1099,7 @@ HWND CreateDock() {
     g_eventHooks[1] = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, OnShellEvent, 0, 0,
                                       WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     TrayStart(g_dock);
+    GenieEnable(g_settings.genie);
     GenieStart(g_dock);
     return g_dock;
 }

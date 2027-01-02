@@ -12,3 +12,5 @@ bool GenieRestore(HWND window, const RECT& icon, HWND above);
 // Also plays the effect for windows minimised with their own button. `dock` answers WM_APP_ICONOF.
 void GenieStart(HWND dock);
 void GenieShutdown();
+// Turns the effect on or off. While it is off, Windows minimises and restores as usual.
+void GenieEnable(bool on);

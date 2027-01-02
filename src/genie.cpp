@@ -21,7 +21,7 @@ constexpr float kMs = 380;                       // one way
 constexpr float kFadeFrom = 0.86f;               // fades out over the last bit, inside the icon
 constexpr size_t kKeptBytes = 80u * 1024 * 1024; // pictures held for restoring
 constexpr ULONGLONG kHeldUp = 300;               // a capture taking longer than this is given up
-constexpr UINT WM_GENIE = WM_APP, WM_GENIE_QUIT = WM_APP + 1;
+constexpr UINT WM_GENIE = WM_APP, WM_GENIE_QUIT = WM_APP + 1, WM_GENIE_SWITCH = WM_APP + 2;
 constexpr UINT_PTR kTrimTimer = 1, kWatchTimer = 2;
 constexpr UINT kWatchEvery = 40, kWatchClosely = 10;  // closely while on the button
 constexpr ULONGLONG kRefreshEvery = 400;         // a picture waiting for a click is renewed this often
@@ -49,6 +49,7 @@ std::atomic<HWND> g_dock{nullptr};
 std::atomic<HWND> g_overlay{nullptr};
 std::atomic<ULONGLONG> g_busySince{0};
 std::atomic<unsigned> g_number{0};
+std::atomic<bool> g_enabled{true};  // the dock's own switch
 
 // Owned by the effect's thread. Never freed: if a program holds that thread up while the dock
 // quits, it may still be using them.
@@ -79,6 +80,7 @@ GenieRect ToGenie(const RECT& r) {
 }
 
 bool Wanted() {
+    if (!g_enabled) return false;
     ANIMATIONINFO info{sizeof(info), 0};
     SystemParametersInfoW(SPI_GETANIMATION, sizeof(info), &info, 0);
     return info.iMinAnimate != 0;  // Windows' own "animate windows" switch
@@ -541,6 +543,16 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             Finish();
             g.quit = true;
             return 0;
+        case WM_GENIE_SWITCH:
+            if (g_enabled) {
+                if (g_dock) SetTimer(g_overlay, kWatchTimer, kWatchEvery, nullptr);
+            } else {  // drop the pictures and stop watching the pointer
+                Finish();
+                KillTimer(g_overlay, kWatchTimer);
+                g.shots.clear();
+                g.refused = nullptr;
+            }
+            return 0;
         case WM_TIMER:
             if (wp == kWatchTimer) Watch();
             else if (g.phase == Phase::Idle) Trim();
@@ -566,7 +578,7 @@ DWORD WINAPI Work(void* ready) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     HWINEVENTHOOK hook = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, nullptr, OnMinimizeEvent, 0, 0,
                                          WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-    if (g_dock) SetTimer(g_overlay, kWatchTimer, kWatchEvery, nullptr);
+    if (g_dock && g_enabled) SetTimer(g_overlay, kWatchTimer, kWatchEvery, nullptr);
     auto waiting = [] { return g.phase == Phase::Idle || g.phase == Phase::Ready; };
     FramePacer pacer;
     while (!g.quit) {
@@ -617,6 +629,11 @@ bool GenieRestore(HWND window, const RECT& icon, HWND above) { return Send(true,
 void GenieStart(HWND dock) {
     g_dock = dock;
     Begin();
+}
+
+void GenieEnable(bool on) {
+    g_enabled = on;
+    if (g_overlay) PostMessageW(g_overlay, WM_GENIE_SWITCH, 0, 0);
 }
 
 void GenieShutdown() {

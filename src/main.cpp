@@ -165,6 +165,7 @@ void SaveSettings() {
     WriteInt(L"icon", g_settings.icon);
     WriteInt(L"clear", g_settings.clear);
     WriteInt(L"reserve", g_settings.reserve);
+    WriteInt(L"genie", g_settings.genie);
 }
 
 bool FeatureBegin(const wchar_t* name) {
@@ -267,6 +268,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     g_settings.liveGlass = ReadInt(L"liveGlass", 1) != 0;
     g_settings.hideTaskbar = ReadInt(L"hideTaskbar", 1) != 0;
     g_settings.reserve = ReadInt(L"reserve", 0) != 0;
+    g_settings.genie = ReadInt(L"genie", 1) != 0;
     g_settings.size = std::clamp(ReadInt(L"size", 75), 40, 200);
     g_settings.icon = std::clamp(ReadInt(L"icon", 100), 50, 180);
     g_settings.clear = std::clamp(ReadInt(L"clear", 75), 0, 100);
